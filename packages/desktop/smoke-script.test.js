@@ -112,8 +112,8 @@ test("CI 必须在 Apple Silicon macOS 上跑桌面桥冒烟（Electron 窗口�
   assert.ok(smokeSteps.length > 0, "mac-arm64.yml 里没有任何 smoke 步骤");
   assert.match(
     workflow,
-    /runs-on:\s*macos-14[\s\S]{0,4000}smoke:desktop/,
-    "smoke 必须放在 macos-14（Apple Silicon）的 job 里：ubuntu runner 没有窗口系统，会变成永远 skip",
+    /runs-on:\s*(?:macos-14|macos-latest)[\s\S]{0,4000}smoke:desktop/,
+    "smoke 必须放在 Apple Silicon macOS（macos-14 或 macos-latest）的 job 里：ubuntu runner 没有窗口系统，会变成永远 skip",
   );
   assert.match(workflow, /aarch64-apple-darwin/, "打包 job 必须编译 Apple Silicon 原生核心");
 });

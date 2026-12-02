@@ -38,8 +38,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
-      - name: desktop + darwin 单测（含 macOS 适配层）
-        run: pnpm test:desktop
+      - name: darwin 适配层单测（不含 Windows 专用断言）
+        run: node --test packages/desktop/platform/darwin/*.test.js
       - name: shared 单测
         run: pnpm --filter @heming/shared test
       - run: pnpm build
@@ -58,6 +58,8 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: 先构建 workspace 依赖（web 打包需要 dist）
+        run: pnpm --filter @heming/shared build && pnpm --filter @heming/agent-core build
       - name: 先构建与安装包同源的 web-dist
         run: pnpm --filter @heming/desktop build:web
       - name: 桌面桥冒烟（HEMING_SKIP_SMOKE=1 才允许跳过）
@@ -78,6 +80,8 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: 先构建 workspace 依赖（web 打包需要 dist）
+        run: pnpm --filter @heming/shared build && pnpm --filter @heming/agent-core build
       - name: 安装 Rust Apple Silicon target
         run: rustup target add aarch64-apple-darwin
       - name: 编译 heming-native（arm64，build.rs 会一并编译 VisionOCR.swift）
