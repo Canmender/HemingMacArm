@@ -1,6 +1,6 @@
 HemingMacArm d.420.4.219.15 — macOS 构建说明
 
-你没有 Mac 也能出包：用 GitHub Actions 的 macos-14（Apple Silicon）runner。
+你没有 Mac 也能出包：用 GitHub Actions 的 macos-latest（Apple Silicon）runner。
 
 最快路径（推荐）
   1. 把本源码包解开后的目录推到自己的 GitHub 仓库（公开仓库免费分钟数更宽裕）。

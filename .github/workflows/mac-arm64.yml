@@ -3,7 +3,7 @@ name: mac-arm64
 # HemingMacArm：Apple Silicon 专属门禁与构建。
 # 单向承接 D:/Heming，不写回基准仓；Windows setup / NSIS 链路不在此处运行。
 #
-# 无需自有 Mac：GitHub Actions 的 macos-14 runner 就是一台 Apple Silicon 真机。
+# 无需自有 Mac：GitHub Actions 的 macos-latest runner 就是一台 Apple Silicon 真机。
 # 手动出包：Actions → mac-arm64 → Run workflow，结束后从 Artifacts 下载 dmg + zip。
 on:
   push:
@@ -27,7 +27,7 @@ env:
 jobs:
   verify:
     name: L2 确定性门禁（typecheck + desktop/darwin + shared + build）
-    runs-on: macos-14
+    runs-on: macos-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -48,7 +48,7 @@ jobs:
 
   smoke-desktop:
     name: 桌面桥真机冒烟（真 Electron + 真 preload + 真 IPC）
-    runs-on: macos-14
+    runs-on: macos-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -65,7 +65,7 @@ jobs:
 
   build-mac:
     name: Apple Silicon 打包（ad-hoc 签名）
-    runs-on: macos-14
+    runs-on: macos-latest
     needs: [verify, smoke-desktop]
     timeout-minutes: 25
     env:
