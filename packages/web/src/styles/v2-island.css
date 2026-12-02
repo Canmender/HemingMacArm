@@ -2144,4 +2144,4 @@ button.island {
   cursor: pointer;
 }
 
-@media (prefers-reduced-motion: reduce) { .island, .island-panel, .island-panel--rich, .island-body > *, .island-panel-section, .island-expanded { animation: none !important; transition: none !important; transform: none !important; } }
+@media (prefers-reduced-motion: reduce) { .island, .island-body > *, .island-panel-section, .island-expanded { animation: none !important; transition: none !important; transform: none !important; } .island-panel, .island-panel--rich { animation: none !important; transition: none !important; transform: translateX(-50%) !important; } }

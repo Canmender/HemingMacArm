@@ -41,6 +41,7 @@ const OWNED_PREFIXES = [
   "packages/web/src/lib/platform.ts",
   "packages/web/src/lib/designScales.test.ts",
   "packages/web/src/lib/shard6Visual.test.ts",
+  "packages/web/src/styles/v2-island.css",
   "packages/web/src/components/assistant/ConversationRail.tsx",
   "packages/web/src/components/blueprint/BlueprintDesk.tsx",
   "packages/web/src/components/chat/ConversationSurface.tsx",
