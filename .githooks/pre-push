@@ -1,0 +1,39 @@
+#!/bin/sh
+# HemingMacArm · L1 pre-push（macOS / Apple Silicon 口径）
+# 用法：git config core.hooksPath .githooks
+# 逃生口：HEMING_SKIP_SMOKE=1 git push（无窗口系统的机器）
+set -eu
+
+if ! ROOT=$(git rev-parse --show-toplevel 2>/dev/null); then
+  printf '[L1 pre-push] 当前目录不是 git 工作区，跳过检查。\n' >&2
+  exit 0
+fi
+cd "$ROOT"
+
+if ! command -v pnpm >/dev/null 2>&1; then
+  printf '[L1 pre-push] 找不到 pnpm，请确认 Node >=24 与 pnpm 在 PATH 里。\n' >&2
+  exit 1
+fi
+
+run_gate() {
+  label="$1"
+  shift
+  printf '\n[L1] ▶ %s\n' "$label"
+  if "$@"; then
+    printf '[L1] ✓ %s\n' "$label"
+  else
+    printf '\n[L1] ✗ 未通过：%s\n emergencies: git push --no-verify\n' "$label" >&2
+    exit 1
+  fi
+}
+
+run_gate "pnpm test:desktop（含 platform/darwin）" pnpm test:desktop
+run_gate "pnpm --filter @heming/web test" pnpm --filter @heming/web test
+
+if [ "${HEMING_SKIP_SMOKE:-}" = "1" ]; then
+  printf '\n[L1] ⏭ 桌面桥冒烟已由 HEMING_SKIP_SMOKE=1 跳过\n'
+else
+  run_gate "pnpm smoke:desktop" pnpm smoke:desktop
+fi
+
+printf '\n[L1] ✓ 全部通过，可以推送。\n'

@@ -1,0 +1,660 @@
+/*
+ * ── 排版与布局基元（d.62 布局/排版统一轮）────────────────────────────
+ *
+ * 背景：全站字号散落在 9–20px 共 11 档（10/11/12px 各上百处），页面标题从 15px
+ * 到 17px 各种粗细；各页内边距 24/32px 混用、没有统一内容宽度。用户要求「优化
+ * 页面布局和 UI 排版」——先把**语义化的排版档位**定下来，页面标题/副标题/小标题
+ * 只允许用这四档，避免继续长出新字号。
+ *
+ * 命名前缀 `ui-`：与 Tailwind 工具类区分，便于源码检索「还有谁没用统一档位」。
+ * 尺寸取现有界面里出现最多、观感最稳的值，不追求新奇（d.68 微调行高，类名不变）：
+ *   page-title 28/36 600   —— 页面级标题（原来 15/17/18px 混用）
+ *   page-sub   14/22 400   —— 标题下方一句话说明
+ *   section    15/22 600   —— 卡片/分区标题
+ *   body       14/22 400   —— 正文（中文 14px 在 100% 缩放下最易读）
+ *   body-sm    13/20 400   —— 次要正文/表格
+ *   caption    12/18 400   —— 注释/时间/辅助信息
+ *   micro      10/14 500   —— 角标/徽标（仅此用途，别再扩）
+ *   numeric    tabular-nums —— 数字对齐（表格/统计）
+ *
+ * d.138 重定尺度（设计评审 P0-1）：标题 18→28、副标题 12→14、卡片标题 13→15、
+ * 正文 13→14、次要正文 12→13、注释 11→12。目标是**标题/正文 ≥ 2.0×**——18px 标题
+ * 配 13px 正文只有 1.38×，全站因此看起来像「同一个字号加粗」而不是有层级。
+ * 只改这 6 个语义类的值，669 处 `text-[Npx]` 留给后续逐页收口（见评审报告 §9 步骤 2）。
+ *
+ * d.140 回调（d.140 布局重构轮）：28px 页头在 8 个页面上各占 36px 行高 + 上下 16px 内边距，
+ * 桌面工具的首屏内容被页头吃掉近 70px；改为 22/30。层级不再靠「巨大」而是靠**字重 + 颜色 + 分隔线**：
+ * 22 标题 / 14 卡片标题 / 14 正文 / 12 注释——同屏最多 3 个字号而不是 6 个，密度与秩序同时改善。
+ *
+ * 行高刻意比 Tailwind 默认松一点：中文方块字在 1.55–1.7 行高下才不挤。
+ */
+@layer components {
+  .ui-page-title {
+    @apply text-ui-xl font-semibold leading-[32px] tracking-[-0.015em] text-ink;
+  }
+  .ui-page-sub {
+    @apply mt-0.5 text-ui-md leading-[22px] text-muted;
+  }
+  /*
+   * 区块标题（2026-11-14 审计 A2/A4）：页内第二级标题。
+   *
+   * 之前这一级不存在——区块标题要么借用 `.ui-section-title`（14px，与卡片标题同大），
+   * 要么用 `.ui-micro`（11px，比正文还小），扫读时断档。16px/600 与页标题 22px 之间
+   * 保持 1.375 倍差，够拉开但不喧宾夺主。
+   */
+  .ui-block-title {
+    @apply text-ui-block font-semibold leading-[26px] text-ink;
+  }
+  /* UPG-CORE-DESIGN-002：区块标题降为 500（原 600/700），去掉「加粗即强调」的噪音。 */
+  .ui-section-title {
+    @apply text-ui-base font-medium leading-[22px] text-ink;
+  }
+  /* UPG-CORE-DESIGN-002：正文 16px 硬底，句子不再靠 15px 挤。 */
+  .ui-body {
+    @apply text-ui-body leading-[24px] text-ink;
+  }
+  .ui-body-sm {
+    @apply text-ui-md leading-[22px] text-ink;
+  }
+  .ui-caption {
+    @apply text-ui-sm leading-5 text-muted;
+  }
+  /*
+   * 元信息（2026-11-14 审计 A1 第一步）：11 → 12px。
+   *
+   * 11px 在 Windows 125% 缩放下已经是「要凑近看」的尺寸，而它此前承载了全站
+   * 47%–65% 的文本节点、连说明句都写在 11px 里。这里只 +1px，回归风险最低；
+   * 真正的**句子**应走 `.ui-body-sm`（13px），11px 只留给时间戳/计数/键帽/表头/徽标。
+   * 下一步（P1）继续把 `text-ui-xs` 上承担正文语义的组合迁到 13px。
+   */
+  .ui-micro {
+    @apply text-ui-xs font-medium leading-5 text-muted;
+  }
+  .ui-numeric {
+    @apply tabular-nums;
+  }
+  /*
+   * 卡片基元（d.68 排版轮）：壳层/主页/设置页的「白底 + 细边 + 卡片阴影 + 12px 圆角」
+   * 此前在 30+ 处重复写了三四个类，宽窄窗下偶尔少写 shadow 或把圆角写成本地值。
+   * 这里只收口**外观**，内边距仍由调用方决定（主页信息密度更高用 p-3，设置页用 p-4）。
+   *
+   * ★ 颜色必须走 CSS 变量而不是 `@apply bg-white shadow-card`：
+   *   暗色兼容层是按**类名**覆盖的（`[data-theme="dark"] .bg-white` / `.shadow-card`），
+   *   `.ui-card` 的元素身上没有 `bg-white` 类，兼容层匹配不到——@apply 会把亮色值
+   *   直接编译进 `.ui-card`，暗色下就变成「白卡片」。所以背景/阴影用变量与暗色覆盖。
+   */
+  /*
+   * 面板底色规则（2026-11-14 审计 C3，写死一句，不允许反用）：
+   *   页面底 = --subtle ／ 卡片 = --surface ／ 浮层 = --panel
+   * 同页混用三种底色是「这不是同一个应用」错觉的主要来源，改色前先确认自己在哪一层。
+   */
+  .ui-card {
+    @apply rounded-xl border border-line-soft;
+    background-color: var(--surface);
+    /* d.140 R2：卡片去掉投影，只靠 1px 描边分层。依据：一页里同时出现 4–6 张卡时，
+       每张都带 0 4px 14px 会让整个页面发灰；而描边 + 留白已经足够分级。
+       真正需要「浮起来」的只有弹层，走 --shadow-overlay。 */
+    /* UPG-CORE-DESIGN-001：9% 墨发丝描边 + 暗色 1px 顶部内高光；静止态无模糊阴影。 */
+    border-color: var(--c-border);
+    box-shadow: inset 0 1px 0 var(--card-top-hi);
+  }
+  /*
+   * 输入容器壳（UPG-CHAT-DESIGN-001）。
+   *
+   * 此前这里手写 `rounded-[24px]` + `shadow-[inset_0_1px_0_rgba(255,255,255,0.04),
+   * 0_18px_40px_-32px_rgba(0,0,0,0.55)]`：亮色下那层大范围负扩散投影是一片脏灰，
+   * 暗色下 `bg-surface`(#16171a) 和输入框自身底色几乎同色，框直接消失；圆角 24px
+   * 也不在 --r-* 阶梯上（基元是 20px）。
+   *
+   * 现在：静止态无模糊阴影，只靠 9%（暗色 12%）墨发丝描边 + 暗色 1px 顶部内高光分层；
+   * 圆角走 --r-lg；聚焦时才出现朱砂描边与 4px 柔光环（只动颜色与阴影，不动布局）。
+   */
+  /*
+   * 对话列容器（UPG-CHAT-DESIGN-003 / DESIGN-007）：消息流、输入区、空状态输入框共用。
+   * 用类而不是逐处 arbitrary 值，是为了让「同一根竖线」这件事只有一个定义点。
+   */
+  .ui-chat-col {
+    @apply mx-auto w-full;
+    max-width: min(100%, var(--chat-col-max));
+  }
+
+  /* 表格式面板（轨迹 / 上下文）用宽档：列多，收窄会挤成多行。 */
+  .ui-chat-col--wide {
+    max-width: min(100%, var(--chat-col-wide));
+  }
+
+  /* 正文行宽：800px 列里中文混排也不至于一行 90+ 字；表格/代码块/图表不受此限。 */
+  .markdown-body {
+    text-wrap: pretty;
+  }
+
+  .markdown-body > p,
+  .markdown-body > ul,
+  .markdown-body > ol,
+  .markdown-body > blockquote {
+    max-width: 66ch;
+  }
+
+  /* UPG-CHAT-DESIGN-013：进度侧栏的步骤时间线。一行一步，一个容器 + 一层发丝分隔线，
+     不再「卡片里套卡片」；状态点沿用 .ui-pipe__ico 的尺寸约定。 */
+  .ui-pipe {
+    @apply overflow-hidden rounded-lg border border-line-soft p-0;
+    background-color: var(--subtle);
+  }
+  .ui-pipe > li {
+    @apply relative flex items-start gap-2 px-2.5 py-2;
+  }
+  .ui-pipe > li + li {
+    border-top: 1px solid var(--line-soft);
+  }
+
+  /* UPG-CHAT-DESIGN-012：轨迹表原先 table-fixed 硬定列宽，窄于 500px 时内容被压成
+     一条缝、单元格还停在 12px。改成内容驱动宽度 + 容器查询：容器窄于 540px 时
+     表头隐去、每条步骤折成两行（上行 步/类型/状态/耗时，下行整宽内容），
+     只剩横向发丝线，不再有竖线。 */
+  .ui-traj {
+    container-type: inline-size;
+    overflow-x: auto;
+  }
+  .ui-traj-table {
+    min-width: 100%;
+  }
+  @container (max-width: 540px) {
+    .ui-traj-table thead {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    .ui-traj-table tr.ui-traj-row {
+      display: grid;
+      grid-template-columns: auto auto auto 1fr;
+      grid-template-areas:
+        "step kind status duration"
+        "content content content content";
+      column-gap: 0.5rem;
+      row-gap: 0.125rem;
+      align-items: baseline;
+      padding-block: 0.375rem;
+    }
+    .ui-traj-table td.ui-traj-step {
+      grid-area: step;
+      padding-block: 0;
+    }
+    .ui-traj-table td.ui-traj-kind {
+      grid-area: kind;
+      padding-block: 0;
+    }
+    .ui-traj-table td.ui-traj-status {
+      grid-area: status;
+      padding-block: 0;
+    }
+    .ui-traj-table td.ui-traj-duration {
+      grid-area: duration;
+      justify-self: end;
+      padding-block: 0;
+    }
+    .ui-traj-table td.ui-traj-content {
+      grid-area: content;
+      padding-block: 0;
+    }
+  }
+
+  .ui-composer-shell {
+    border-radius: var(--r-lg);
+    border: 1px solid var(--c-border);
+    background-color: var(--surface);
+    /* Editorial Ink 3.0：输入岛是「英雄浮层」，给方向性顶光 + 一级抬起阴影；
+       静止卡片仍不加阴影，顶光预算只花在这里、对话框与浮层。 */
+    box-shadow: var(--shell-top-hi), var(--shadow-raised);
+    transition:
+      border-color var(--m-in) var(--ease-spring-snappy),
+      box-shadow var(--m-in) var(--ease-spring-snappy);
+  }
+  [data-theme="dark"] .ui-composer-shell {
+    background-color: var(--panel);
+    border-color: color-mix(in oklab, var(--ink) 12%, transparent);
+    /* 字面量 6% 白顶光是 designScales 里的刚性契约（可追加第二层，不能换成 var()）。 */
+    box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.06), 0 8px 24px -12px rgb(0 0 0 / 0.55);
+  }
+  /* 输入区按钮（发送/停止/安全范围/计划/模型/麦克风…）：基准要求「精细指针才抬起、
+     150ms 进 / 120ms 出、按下去 90ms 回弹」。原来只用 transition-colors，按下去毫无回执。 */
+  .ui-composer-btn {
+    transition-property: color, background-color, border-color, transform;
+    transition-duration: var(--m-out);
+    transition-timing-function: var(--m-ease);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .ui-composer-btn:hover {
+      transform: translateY(-1px);
+      transition-duration: var(--m-in);
+    }
+  }
+  .ui-composer-btn:active {
+    transform: translateY(1px) scale(0.985);
+    transition-duration: var(--m-press);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .ui-composer-btn,
+    .ui-composer-btn:hover,
+    .ui-composer-btn:active {
+      transform: none !important;
+      transition: none !important;
+    }
+  }
+
+  /* 开关药丸（UPG-CHAT-SELECT-003）：计划模式这类「本轮生效」的二态开关。
+     关闭态只有一条发丝边，开启态用 13% 朱砂淡底 + 28% 内环 + 实心 6px 点——
+     对比度靠「底色 + 描边 + 点」三重信号，不只靠文字变色（暗色下也站得住）。 */
+  .ui-toggle-pill {
+    @apply inline-flex shrink-0 items-center gap-1 rounded-full border px-2 text-ui-sm;
+    min-height: 2rem;
+    border-color: var(--line-soft);
+    color: var(--muted);
+    transition-property: color, background-color, border-color, box-shadow;
+    transition-duration: var(--m-out);
+    transition-timing-function: var(--m-ease);
+  }
+  .ui-toggle-pill[aria-pressed="true"] {
+    color: var(--heming-accent);
+    border-color: color-mix(in oklab, var(--heming-accent) 28%, transparent);
+    background-color: color-mix(in oklab, var(--heming-accent) 13%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--heming-accent) 28%, transparent);
+    transition-duration: var(--m-in);
+  }
+  .ui-toggle-pill__dot {
+    width: 6px;
+    height: 6px;
+    flex-shrink: 0;
+    border-radius: 999px;
+    background-color: color-mix(in oklab, var(--muted) 60%, transparent);
+    transition: background-color var(--m-in) var(--m-ease);
+  }
+  .ui-toggle-pill[aria-pressed="true"] .ui-toggle-pill__dot {
+    background-color: var(--heming-accent);
+  }
+
+  /* 主发送键（UPG-CHAT-BUTTON-004）：原来 `bg-ink + hover:opacity-90`——暗色下墨色底
+     与面板同深，按下只剩一层灰；改成朱砂实底 + 墨色混边、悬停加深不发灰，
+     前景色由 --heming-on-accent 按底色亮度算，换强调色也不会读出白字压白底。 */
+  .ui-composer-send {
+    background-color: var(--heming-accent);
+    color: var(--heming-on-accent);
+    box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.18);
+  }
+  .ui-composer-send:hover:not(:disabled) {
+    background-color: color-mix(in oklab, var(--heming-accent) 86%, var(--ink));
+  }
+  .ui-composer-send:active:not(:disabled) {
+    background-color: color-mix(in oklab, var(--heming-accent) 94%, var(--ink));
+  }
+
+  .ui-composer-shell:focus-within {
+    /* UPG-CHAT-MOTION-006：焦点环必须 0s 出现（基准的 focus snap），不能等过渡跑完——
+     * 键盘用户敲进去的第一帧就该看见「焦点在这」，延迟 150ms 会像卡了一下。 */
+    transition-duration: 0s;
+    border-color: var(--heming-accent);
+    box-shadow:
+      0 0 0 1px var(--heming-accent),
+      0 0 0 4px color-mix(in oklab, var(--heming-accent) 14%, transparent);
+  }
+  /*
+   * 浮层阴影（d.68 导航 auto 浮层）：侧滑出来的面板需要一层柔和竖向投影把层次压出来。
+   * 不复用 `shadow-float`：那是 3px 硬偏移的「贴纸」阴影（卡片/气泡用的），侧滑面板用它会
+   * 像贴在内容上而不是浮在上面。亮色值写在这里，暗色在文件末尾的兼容层里加深。
+   */
+  .ui-overlay-shadow {
+    box-shadow: var(--shadow-overlay);
+  }
+
+  /* Editorial Ink 2.5（UPG-CHAT-DESIGN-006）：浮层地面提到 --panel。
+   * 原先浮层和输入框/卡片都用 --surface，暗色下两层完全同色、只能靠投影区分，
+   * 看起来像「贴在」页面上而不是浮在上面。--panel 比 --surface 亮一档，再加一条
+   * 顶部内高光（暗色才需要，亮色下 --panel 与 --surface 都接近纸白，加了反而脏）。
+   */
+  /* UPG-MODEL-DESIGN-008：可读行宽量尺（62ch ≈ 中文 30–31 字/行）。
+     编辑部分区里的说明文字在 1280px 页面上会被拉成一整行，读起来要来回扫。 */
+  .ui-measure {
+    max-width: 62ch;
+  }
+
+  /* UPG-MODEL-BADGE-001：品牌瓷片（.ic-tile）。
+     已知厂商原先画成「高饱和实心圆 + 白字」，一页并排五六颗彩球既认不出品牌、
+     也吃光「单一朱砂强调色 <3%」的预算。瓷片只留墨色淡底 + 1px 发丝描边，
+     字母走墨色；暗色下淡底改透明墨，避免与卡片地面糊在一起。 */
+  /* UPG-MODEL-DESIGN-004：<680px 时链路图退化成竖向管道——
+     节点与连线不再横向排版，因此 0 横向溢出；每一行是一次请求的「客户端 → 账号」。 */
+  .ui-trace-rail {
+    display: flex;
+    flex-direction: column;
+    gap: 0.125rem;
+    border-left: 2px solid var(--line);
+    padding-left: 0.5rem;
+  }
+
+  .ui-trace-rail__row {
+    position: relative;
+  }
+
+  .ui-trace-rail__row::before {
+    content: "";
+    position: absolute;
+    left: calc(-0.5rem - 5px);
+    top: 50%;
+    width: 8px;
+    height: 1px;
+    background-color: var(--line-strong);
+  }
+
+  .ui-trace-rail__dot {
+    width: 6px;
+    height: 6px;
+    flex-shrink: 0;
+    border-radius: 999px;
+    background-color: var(--muted);
+  }
+
+  .ui-trace-rail__row[data-state="live"] .ui-trace-rail__dot {
+    background-color: var(--info);
+  }
+
+  .ui-trace-rail__row[data-state="ok"] .ui-trace-rail__dot {
+    background-color: var(--success);
+  }
+
+  .ui-trace-rail__row[data-state="failed"] .ui-trace-rail__dot {
+    background-color: var(--warn);
+  }
+
+  /* 与列表/图形相邻的内嵌详情面板（比 .ui-card 低一层地面，不再卡里套卡）。 */
+  .ui-panel-inset {
+    border-radius: var(--r-md);
+    border: 1px solid var(--line-soft);
+    background-color: var(--subtle);
+    padding: 0.75rem;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* UPG-MODEL-BUTTON-004：动作行不再靠手写 flex 拼。
+     一行最多两颗按钮；新增/保存与「管理已有对象」用 .ui-action-band 分成两条带，
+     破坏性动作因此不会紧贴主推进键。 */
+  .ui-action-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .ui-action-row--end {
+    align-items: flex-end;
+  }
+
+  .ui-action-band {
+    margin-top: 0.75rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--line-soft);
+  }
+
+  .ui-action-label {
+    display: block;
+    margin-bottom: 0.375rem;
+    font-size: var(--text-ui-sm);
+    font-weight: 500;
+    letter-spacing: 0.01em;
+    color: var(--muted);
+  }
+
+  /* UPG-MODEL-DESIGN-007：统一的终端运行面板（备份/恢复与高级命令共用）。
+     暗色下 --console-bg(#0c0d0f) 贴在 #151517 卡片里几乎分不出边界，所以给终端自己
+     一条 22% 墨发丝描边 + 1px 顶部内高光：既满足 >=3:1 的分层，也不再靠模糊阴影。 */
+  .ui-terminal-panel {
+    border-radius: var(--r-lg);
+    border: 1px solid var(--c-border);
+    background-color: var(--surface);
+    box-shadow: inset 0 1px 0 var(--card-top-hi);
+    padding: 12px;
+  }
+
+  .ui-terminal {
+    border: 1px solid color-mix(in oklab, var(--ink) 22%, transparent);
+    border-radius: var(--r-md);
+    background-color: var(--console-bg);
+    color: var(--console-ink);
+    box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.07);
+    font-family: var(--heming-font-mono), ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+    white-space: pre-wrap;
+  }
+
+  [data-theme="dark"] .ui-terminal {
+    border-color: color-mix(in oklab, var(--ink) 24%, transparent);
+  }
+
+  /* 命令产物停靠在底部：不再被推到整页最下面（触发动作可能在第 3 屏）。 */
+  .ui-terminal-drawer {
+    position: fixed;
+    inset-inline: 0;
+    bottom: 0;
+    z-index: 40;
+    width: min(100% - 2rem, 760px);
+    margin-inline: auto;
+    margin-bottom: 1rem;
+  }
+
+  .ic-tile {
+    @apply inline-flex items-center justify-center border font-medium;
+    border-color: var(--c-border);
+    background-color: color-mix(in oklab, var(--ink) 7%, var(--surface));
+    color: var(--ink);
+    letter-spacing: 0.01em;
+  }
+
+  .ic-tile__mono {
+    @apply leading-none;
+    font-variant-numeric: tabular-nums;
+  }
+
+  [data-theme="dark"] .ic-tile {
+    border-color: color-mix(in oklab, var(--ink) 16%, transparent);
+    background-color: color-mix(in oklab, var(--ink) 10%, transparent);
+  }
+
+  /* UPG-MODEL-DESIGN-001：页级分区卡（比 .ui-card 大一档内边距与圆角，
+     保证「页级分区 > 卡片 > 内嵌盒」的层级一眼可读；暗色顶部内高光沿用卡片语义）。
+     `.ui-card` 是 12px 圆角 / 16px 内边距的通用卡片，页级分区要更松一档。 */
+  .ui-section-card {
+    border-radius: var(--r-lg);
+    border: 1px solid var(--line-soft);
+    background-color: var(--surface);
+    box-shadow: inset 0 1px 0 var(--card-top-hi);
+    padding: 20px;
+  }
+
+  @media (min-width: 640px) {
+    .ui-section-card {
+      padding: 24px;
+    }
+  }
+
+  /* UPG-MODEL-DESIGN-005：窄容器里的表格折成两行（首列独占一行，其余右侧两列网格）。 */
+  .ui-table-stack {
+    container-type: inline-size;
+  }
+
+  @container (max-width: 540px) {
+    .ui-table-stack .ui-table thead {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+
+    .ui-table-stack .ui-table tr {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      column-gap: 0.5rem;
+      row-gap: 0.125rem;
+      padding-block: 0.5rem;
+    }
+
+    .ui-table-stack .ui-table td {
+      display: block;
+      padding-block: 0;
+      border-bottom: 0;
+    }
+
+    .ui-table-stack .ui-table td:first-child {
+      grid-column: 1 / -1;
+    }
+  }
+
+  /* UPG-PLG-DESIGN-004：MCP 工具表在窄容器里改成「名字 + 开关 + 测试」一行、
+     描述单独一行，不再靠 min-width 撑出横向滚动条。 */
+  .ui-tool-table {
+    container-type: inline-size;
+  }
+
+  @container (max-width: 540px) {
+    .ui-tool-table .ui-table thead {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+
+    .ui-tool-table .ui-table tr {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto auto;
+      grid-template-areas:
+        "name toggle action"
+        "desc desc desc";
+      column-gap: 0.5rem;
+      row-gap: 0.125rem;
+      align-items: center;
+      padding-block: 0.5rem;
+      border-bottom: 1px solid var(--line-soft);
+    }
+
+    .ui-tool-table .ui-table tbody tr:last-child {
+      border-bottom: 0;
+    }
+
+    .ui-tool-table .ui-table td {
+      display: block;
+      padding-block: 0;
+      border-bottom: 0;
+      max-width: none;
+    }
+
+    .ui-tool-table .ui-table td[data-col="name"] {
+      grid-area: name;
+    }
+
+    .ui-tool-table .ui-table td[data-col="toggle"] {
+      grid-area: toggle;
+    }
+
+    .ui-tool-table .ui-table td[data-col="action"] {
+      grid-area: action;
+      justify-self: end;
+    }
+
+    .ui-tool-table .ui-table td[data-col="desc"] {
+      grid-area: desc;
+      white-space: normal;
+    }
+  }
+
+  .ui-locate,
+  .ui-dropzone {
+    transition: none !important;
+  }
+
+  .ui-float {
+    border: 1px solid var(--line-soft);
+    background-color: var(--panel);
+    box-shadow: var(--shadow-overlay);
+  }
+
+  [data-theme="dark"] .ui-float {
+    box-shadow: var(--shadow-overlay), inset 0 1px 0 oklch(1 0 0 / 0.06);
+  }
+
+  /* Editorial Ink 2.5（UPG-CHAT-DESIGN-018）：diff 槽线。
+   * 原先每个 diff 各自手写 text-ui-xs（12px）+ py-[1px] 行距，行号列没有分隔线，
+   * 窄屏时两侧行号把正文挤成一条缝。统一到 .ui-diff：13px/20px mono、行号列右侧
+   * 1px 发丝分隔、@container <440px 折成单槽悬挂缩进（行号与 +/- 标记隐藏）。 */
+  .ui-diff {
+    container-type: inline-size;
+    overflow: auto;
+    border: 1px solid var(--line-soft);
+    border-radius: var(--r-sm);
+    background-color: var(--panel);
+    font-family: var(--heming-font-mono), ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: var(--text-ui-sm);
+    line-height: 1.55;
+  }
+
+  .ui-diff-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.5rem;
+    padding-inline: 0.5rem;
+    padding-block: 1px;
+  }
+
+  .ui-diff-no {
+    width: 2rem;
+    flex-shrink: 0;
+    user-select: none;
+    text-align: right;
+    opacity: 0.55;
+  }
+
+  .ui-diff-no--new {
+    border-right: 1px solid var(--line-soft);
+    padding-right: 0.375rem;
+    margin-right: 0.125rem;
+  }
+
+  .ui-diff-sign {
+    width: 0.75rem;
+    flex-shrink: 0;
+    user-select: none;
+  }
+
+  .ui-diff-text {
+    min-width: 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  @container (max-width: 440px) {
+    .ui-diff-no,
+    .ui-diff-sign {
+      display: none;
+    }
+
+    .ui-diff-row {
+      padding-left: 1.25rem;
+      text-indent: -0.75rem;
+    }
+  }
+
+  /* Editorial Ink 2.5（UPG-KNOW-DESIGN-003）：抽屉遮罩必须走语义 --scrim。
+   * 原先用 bg-ink/30：亮色下 --ink 是近黑、看着没问题；暗色下 --ink 变成近白，
+   * 30% 白雾糊在深色 UI 上，抽屉反而更亮。--scrim 已按主题给好两套（0.20 / 0.55）。 */
+  .bg-scrim {
+    background-color: var(--scrim);
+  }
+
+  /* UPG-CHAT-DESIGN-009：图片灯箱的遮罩比抽屉更重——看原图时背景几乎不该透出来，
+   * 否则图片本身的对比度会被身后的正文干扰。仍然从 --g-dark 派生（两主题都是近黑），
+   * 不写死 rgba 黑，这样暗色主题下不会比浮层体系的其它表面更「外来」。 */
+  .ui-lightbox-scrim {
+    background-color: color-mix(in oklab, var(--g-dark) 72%, transparent);
+  }
+}

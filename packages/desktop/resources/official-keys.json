@@ -1,0 +1,8 @@
+{
+  "_comment": "首方 bundle 签名公钥表（{ keyId: base64url(raw 32B Ed25519 公钥) }，`_` 开头的键为注释）。仅用于验证官方界面插件包，公钥不是秘密，可随应用分发。",
+  "_dev_only": "★ `dev-*` 键是开发/测试用密钥（私钥在仓库测试夹具里），**打包版一律忽略**：main.js 只在未打包时设 HEMING_ALLOW_DEV_PLUGIN_KEYS=1，正式包会跳过所有 dev-* 公钥。",
+  "_rotate": "换钥流程：1) 离线/在发布 CI 用 Ed25519 生成一对密钥（node -e 'console.log(require(\"node:crypto\").generateKeyPairSync(\"ed25519\").privateKey.export({format:\"pem\",type:\"pkcs8\"}))' 或复用 scripts/sign-plugin.mjs --gen-key）；2) 把 base64url(raw 32B 公钥) 以新 keyId（如 official-2027-01）加入本文件，**保留旧键至少一个大版本**（旧键继续能验旧包，双钥过渡）；3) 发布新版应用后，用新私钥重签 bundle，旧包不再允许新装；4) 确认旧版本应用比例足够低后再删旧 keyId。吊销只能靠「发版移除公钥 / 提高最低允许版本」，离线客户端无法实时吊销（规格 §7.1/§7.2）。",
+  "_release_private_key": "正式签名私钥不在仓库里：当前放在发布机的 D:/Heming-release-keys/official-plugin-signing.seed.txt（base64url 原始种子，32 字节）。上线前应移入发布 CI 的 secret / HSM，并按 _rotate 做双钥过渡；丢失私钥 = 已安装用户永久无法接收新签名包，只能发版换钥。",
+  "official-2026-11": "ZARHK4iibpO7Obf5SRFpt8esKip2CJz4bhuanQvrVtk",
+  "dev-test-2026-11": "CwlX79Lc-Il4jvWK1sxhH-zxj9CLn5KD_CCpjp3rOl0"
+}

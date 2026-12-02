@@ -1,0 +1,1013 @@
+/*
+ * ── 控件与列表基元（d.63 组件级排版与控件规范）──────────────────────
+ *
+ * d.62 统一了「页面级」排版；本轮把「组件级」也收口：表单控件、按钮、胶囊、
+ * 表格、列表行、空态、骨架各只有一套写法。设计约束：
+ *   · 高度只两档：sm 28 / md 32（输入框固定 32）——此前 h-7/h-8/h-9 混用；
+ *   · 字号只走 ui-* 档（12/13），不再新增任意 px（REQ-026 收掉最后 6 处 px 残料）；
+ *   · 可点击元素点击区 ≥28px（胶囊本身就是 20px 展示件，外层可点区域由父级保证）；
+ *   · hover/focus 过渡 150ms，焦点环由 GlobalFocusRing 统一提供，这里只做边框变化。
+ */
+@layer components {
+  /* ── 表单控件 ── */
+  .ui-input {
+    @apply h-8 w-full rounded-md border border-line-strong px-2.5 text-ui-sm leading-5 text-ink outline-hidden transition-colors;
+    /* ★ 控件背景与其内部文字都是主题化变量：不能 @apply bg-white ——
+       暗色兼容层按「类名」覆盖（[data-theme="dark"] .bg-white），
+       `.ui-input` 元素身上没有 bg-white 类，@apply 会把白色写死进规则，
+       暗色下变成「白底 + 近白文字」。d.68 自检发现并修（同 .ui-card）。 */
+    background-color: var(--surface);
+  }
+  .ui-input::placeholder {
+    color: var(--placeholder);
+  }
+
+  /* UPG-KNOW-DESIGN-009：对话框表单字段几何。
+   * 标签原来是 .ui-caption（13px muted），和下面那条 13px muted 的说明文字**完全同款**，
+   * 字段名和帮助文案在视觉上分不出层级；改为 13px / 500 / --ink。
+   * 输入框桌面 36px，窄视口 44px（触屏命中区）并把字号提到 16px（防 iOS 聚焦缩放）。 */
+  .ui-field-label {
+    @apply block text-ui-sm font-medium text-ink;
+  }
+  .ui-field-input {
+    @apply h-9 text-ui-md;
+  }
+  .ui-field-hint {
+    @apply mt-1 block text-ui-sm text-muted;
+  }
+  @media (max-width: 639px) {
+    .ui-field-input {
+      @apply h-11 text-ui-body;
+    }
+  }
+
+  /* Editorial Ink 2.5（UPG-KNOW-DESIGN-002）：搜索条统一形态。
+   * 三条侧栏搜索（全库/标签/团队）与快速切换命令条共用同一套几何：
+   * 前置 14px 放大镜、右侧可清除、标准 32px 高（命令条 44px）。
+   * 侧栏此前把 .ui-input 压到 h-7（28px）且没有放大镜，看起来像普通文本框而非搜索。 */
+  .ui-search {
+    @apply relative flex min-w-0 flex-1 items-center;
+  }
+  .ui-search-icon {
+    @apply pointer-events-none absolute left-2.5 text-muted;
+    top: 50%;
+    transform: translateY(-50%);
+  }
+  .ui-search > .ui-input {
+    padding-left: 32px;
+    padding-right: 36px;
+  }
+
+  /* UPG-PLG-SELECT-005：插件主机/仓库/工具/技能/社区五处搜索框统一到同一形态。
+   * 两档高度——36px 页内工具条、44px 页面主搜索（窄屏一律 44px 保触摸目标）；
+   * 聚焦时描边转 accent 并叠 3px 18% 光环，焦点环本身仍 0s 出现。 */
+  .ui-search--compact > .ui-input {
+    height: var(--btn-h-sm);
+  }
+  .ui-search--primary > .ui-input {
+    height: var(--btn-h);
+    font-size: var(--text-ui-body);
+  }
+  @media (max-width: 639px) {
+    .ui-search--compact > .ui-input {
+      height: var(--btn-h);
+    }
+  }
+  .ui-search:focus-within > .ui-input {
+    border-color: var(--heming-accent);
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--heming-accent) 18%, transparent);
+  }
+  .ui-search-clear {
+    /* UPG-KNOW-BUTTON-007：24px 方形清除键偏小且直角，改成 28px 圆角 + ::after 撑到 32px 命中区。 */
+    @apply absolute right-1 inline-flex h-7 w-7 items-center justify-center rounded-md text-muted;
+    transition:
+      background-color var(--m-out) var(--m-ease),
+      color var(--m-out) var(--m-ease);
+  }
+  .ui-search-clear::after {
+    content: "";
+    position: absolute;
+    inset: -2px;
+    border-radius: inherit;
+  }
+  .ui-search-clear:active {
+    transform: scale(0.96);
+  }
+  .ui-search-clear:hover {
+    background-color: var(--subtle-3);
+    color: var(--ink);
+  }
+  /* 命令条：44px 触摸高度 + 聚焦时底边转墨色（0s 出现，仅颜色 120ms 过渡） */
+  .ui-search-bar {
+    @apply flex items-center gap-2 border-b border-line px-3.5;
+    transition: border-color var(--m-out) var(--m-ease);
+  }
+  .ui-search-bar:focus-within {
+    border-color: var(--ink);
+  }
+  .ui-input:focus {
+    @apply border-ink;
+  }
+  .ui-input:disabled {
+    @apply cursor-not-allowed text-muted;
+    background-color: var(--subtle);
+  }
+
+  /*
+   * UPG-CORE-SELECT-001/002（Editorial Ink 2.5）：原生控件的统一皮肤。
+   * 这些类叠加在既有 <select>/<input type=checkbox|radio> 上，能力来自原生元素本身
+   * （键盘、表单语义、读屏全部保留），只换观感——比自建 React 组合框风险低得多，
+   * 且能被 59+ 处原生控件一次性继承。
+   */
+  .ui-select {
+    @apply h-10 w-full cursor-pointer appearance-none rounded-md border border-line-strong px-3 pr-8 text-ui-sm leading-5 text-ink outline-hidden transition-colors;
+    background-color: var(--surface);
+    /* 端砚描边 chevron，随主题色走；不用 SVG data-uri 以免暗色写死颜色。 */
+    background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%),
+      linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+    background-position: calc(100% - 16px) center, calc(100% - 11px) center;
+    background-size: 5px 5px, 5px 5px;
+    background-repeat: no-repeat;
+    font-variant-numeric: tabular-nums;
+  }
+  .ui-select:focus-visible {
+    border-color: var(--heming-accent);
+    outline: 2px solid var(--heming-accent);
+    outline-offset: -1px;
+  }
+  .ui-select:disabled {
+    @apply cursor-not-allowed text-muted;
+    background-color: var(--subtle);
+  }
+  /* 紧凑内联变体（提示条/卡片里）：36px，仅高度与内边距不同。 */
+  .ui-select--sm {
+    @apply h-9 py-0;
+  }
+
+  /*
+   * UPG-MODEL-SELECT-001（Editorial Ink 2.5）：模型后台与全站 59+ 处原生 <select>
+   * 仍以 className="ui-input" 存在（改 JSX 成本高风险大）。这里用元素限定选择器把
+   * .ui-select 的观感（定制 chevron / 等宽数字 / 朱砂焦点环）下沉到它们，原生键盘、
+   * 表单提交、读屏语义全部保留。用 select.ui-input 提高特异性以压过基础 .ui-input；
+   * 高度由各处 h-7/h-8/h-9 工具类决定（utilities 层优先级更高），故这里不写死 height。
+   */
+  select.ui-input {
+    cursor: pointer;
+    appearance: none;
+    -webkit-appearance: none;
+    padding-right: 2rem;
+    background-color: var(--surface);
+    background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%),
+      linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+    background-position: calc(100% - 16px) center, calc(100% - 11px) center;
+    background-size: 5px 5px, 5px 5px;
+    background-repeat: no-repeat;
+    font-variant-numeric: tabular-nums;
+  }
+  select.ui-input:focus-visible {
+    border-color: var(--heming-accent);
+    outline: 2px solid var(--heming-accent);
+    outline-offset: -1px;
+  }
+
+  .ui-check,
+  .ui-radio {
+    @apply relative inline-grid m-0 size-5 shrink-0 cursor-pointer place-content-center border border-line-strong outline-hidden;
+    background-color: var(--surface);
+    border-radius: 6px;
+    appearance: none;
+    -webkit-appearance: none;
+    font-variant-numeric: tabular-nums;
+  }
+  /* UPG-CHAT-SELECT-008：20×20 的勾选框本体离舒适命中区还差一圈。
+     横向补到 44（-12px），纵向只补到 32（-6px）——文件引用列表的行高正好 32、
+     相邻行之间没有间隙，再往纵向扩会把下一行的点击也吃掉，反而更容易误勾。 */
+  .ui-check::after,
+  .ui-radio::after {
+    content: "";
+    position: absolute;
+    inset: -6px -12px;
+    border-radius: 10px;
+  }
+  .ui-radio {
+    border-radius: 999px;
+  }
+  .ui-check::before,
+  .ui-radio::before {
+    content: "";
+    transform: scale(0.7);
+    opacity: 0;
+    transition: transform 160ms var(--m-ease), opacity 100ms var(--m-ease);
+  }
+  .ui-check::before {
+    width: 10px;
+    height: 6px;
+    border-left: 2px solid var(--heming-on-accent);
+    border-bottom: 2px solid var(--heming-on-accent);
+    transform: translateY(-1px) rotate(-45deg) scale(0.7);
+  }
+  .ui-radio::before {
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    background: var(--heming-on-accent);
+  }
+  .ui-check:checked,
+  .ui-radio:checked {
+    background-color: var(--heming-accent);
+    border-color: var(--heming-accent);
+  }
+  .ui-check:checked::before {
+    opacity: 1;
+    transform: translateY(-1px) rotate(-45deg) scale(1);
+  }
+  .ui-radio:checked::before {
+    opacity: 1;
+    transform: scale(1);
+  }
+  .ui-check:focus-visible,
+  .ui-radio:focus-visible,
+  .ui-switch:focus-visible {
+    outline: 2px solid var(--heming-accent);
+    outline-offset: 2px;
+  }
+  .ui-check:disabled,
+  .ui-radio:disabled {
+    @apply cursor-not-allowed opacity-50;
+  }
+  .ui-switch:hover:not([aria-disabled="true"]) {
+    background-color: var(--switch-off-hover);
+  }
+  .ui-switch[aria-checked="true"]:hover {
+    background-color: color-mix(in oklab, var(--heming-accent) 88%, var(--ink));
+  }
+  /* 原生 <input type=checkbox role=switch> 的直接皮肤（WidgetSettingsCard 等）：
+     原生输入是空元素，不能靠子元素画滑块，改用径向渐变把滑块画在轨道上。 */
+  .ui-switch-input {
+    @apply relative h-[24px] w-[40px] shrink-0 cursor-pointer appearance-none rounded-full outline-hidden transition-colors;
+    background-color: var(--switch-off);
+    background-image: radial-gradient(circle at 12px 12px, var(--switch-knob) 9px, transparent 10px);
+    background-repeat: no-repeat;
+  }
+  .ui-switch-input:checked {
+    background-color: var(--heming-accent);
+    background-image: radial-gradient(circle at 28px 12px, var(--heming-on-accent) 9px, transparent 10px);
+  }
+  .ui-switch-input:focus-visible {
+    outline: 2px solid var(--heming-accent);
+    outline-offset: 2px;
+  }
+  .ui-switch-input:disabled {
+    @apply cursor-not-allowed opacity-50;
+  }
+  /*
+   * 多行输入（d.413 REQ-004）：此前 <textarea> 直接套 .ui-input，被固定 h-8
+   * 压成一行。这里沿用同一套边框/焦点/前景/占位，只把高度换成最小高度 + 自动增高。
+   */
+  .ui-textarea {
+    @apply w-full min-h-[72px] h-auto rounded-md border border-line-strong px-2.5 py-1.5 text-ui-sm leading-relaxed text-ink outline-hidden transition-colors;
+    background-color: var(--surface);
+  }
+  .ui-textarea::placeholder {
+    color: var(--placeholder);
+  }
+  .ui-textarea:focus {
+    @apply border-ink;
+  }
+  .ui-textarea:disabled {
+    @apply cursor-not-allowed text-muted;
+    background-color: var(--subtle);
+  }
+
+  /* ── 按钮：尺寸 sm 28 / md 32，三种变体 ──
+     R16：md 与同高的 .ui-input 对齐到 13px（此前两者并排时文字大小不一致，
+     输入框里的字比按钮上的字大一号）；sm 保持 12px，28px 高配 13px 会显得挤。 */
+  .ui-btn {
+    @apply relative inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-md border text-ui-md font-medium leading-5 transition-colors disabled:cursor-not-allowed disabled:opacity-50;
+    /* UPG-CORE-BUTTON-001 / UPG-CORE-MOTION-006：非对称零回弹 hover/press。
+       入场 150ms / 出场 120ms / 按压 90ms；只动 transform 与颜色，不动布局。
+       指针门控见下方 @media (hover: hover) and (pointer: fine) 段。 */
+    transition-property: color, background-color, border-color, transform;
+    transition-duration: var(--m-out);
+    transition-timing-function: var(--m-ease);
+    transform: translateY(0) scale(1);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .ui-btn:hover:not(:disabled) {
+      transform: translateY(-1px);
+      transition-duration: var(--m-in);
+    }
+  }
+  .ui-btn:active:not(:disabled) {
+    transform: translateY(1px) scale(0.985);
+    transition-duration: var(--m-press);
+  }
+  /* UPG-CHAT-BUTTON-014：sm 视觉高度 28 → 32px（29→32 的可点口径变成视觉口径），
+     命中区再上撑到 36px；md 32 → 36px。只上下外扩，不横向扩，避免相邻按钮热区互吃。 */
+  .ui-btn-sm {
+    @apply relative h-8 px-2.5 text-ui-sm;
+  }
+  .ui-btn-sm::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 50%;
+    height: max(100%, 2.25rem);
+    transform: translateY(-50%);
+  }
+  .ui-btn-md {
+    @apply h-9 px-3;
+  }
+  .ui-btn-primary {
+    background-color: var(--heming-accent);
+    color: var(--heming-on-accent);
+    border-color: transparent;
+  }
+  /* UPG-CORE-BUTTON-001：opacity 0.88 hover 改为向墨色混色 14%，
+     保持文字对比度不随 hover 衰减（半透明会把前景一起冲淡）。 */
+  .ui-btn-primary:hover:not(:disabled) {
+    background-color: color-mix(in oklab, var(--heming-accent) 86%, var(--ink));
+  }
+  .ui-btn-ghost {
+    @apply border-line text-ink;
+    /* 同 .ui-input：背景必须走变量，否则暗色下是白底浅字（自检发现）。 */
+    background-color: var(--surface);
+  }
+  .ui-btn-ghost:hover:not(:disabled) {
+    background-color: var(--subtle-2);
+  }
+  /* UPG-TEAM-BUTTON-002：按钮里的「往前一步」箭头统一用 .m-arrow，
+     hover 时右移 3px 表示方向；减少动效时保持静止。 */
+  .m-arrow {
+    transition: transform var(--m-in) var(--m-ease);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .ui-btn:hover:not(:disabled) .m-arrow {
+      transform: translateX(3px);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .m-arrow,
+    .ui-btn:hover:not(:disabled) .m-arrow {
+      transition: none !important;
+      transform: none !important;
+    }
+  }
+
+  /* UPG-CHAT-BUTTON-013：文字变体（放弃推进的动作：收起 / 继续讨论 / 清除 / 保留）。
+     只留字，hover 才把颜色提亮；不用 ghost，避免和同一条横幅里的主推进按钮等重。
+     高度沿用 ui-btn-sm（28px 视觉 + 32px 命中区），不新增第二种尺寸。 */
+  .ui-btn-text {
+    @apply border-transparent;
+    background-color: transparent;
+    color: var(--muted);
+  }
+  .ui-btn-text:hover:not(:disabled) {
+    background-color: transparent;
+    color: var(--ink);
+  }
+  /* d.138：危险按钮改走 --danger token（此前写死 #c43d3d/#b03535，暗色下
+     和 --danger-soft 的红不是同一支，按钮比提示条更亮、也更像「营销红」）。
+     hover 用 brightness 而不是第二个写死色值，主题换色时不用再改这里。 */
+  .ui-btn-danger {
+    @apply border-transparent;
+    /* d.140 R2：前景走 --danger-on。此前写死 text-white，暗色下 --danger 是亮红
+       #ff8a80，白字对比 1.7–2.3:1（S1）。 */
+    color: var(--danger-on);
+    background-color: var(--danger);
+  }
+  /* UPG-MODEL-BUTTON-003：危险按钮 hover 不再用 filter: brightness()——
+     滤镜会把前景文字一起压暗、暗色主题下更糊；改成向墨色混 14% 的实底。 */
+  .ui-btn-danger:hover:not(:disabled) {
+    background-color: color-mix(in oklab, var(--danger) 86%, var(--ink));
+  }
+
+  /* 文字链接按钮（R16）：首页卡片右上、卡片内「进入团队 / 全部名册」等。
+     原来 px-1.5 py-0.5 只有 21px 高，比同页按钮矮一截、点击目标也偏小；
+     统一成 24px 高的轻按钮，hover 用变量色（暗色不再闪白）。 */
+  .ui-link {
+    @apply relative inline-flex h-6 shrink-0 items-center gap-1 rounded-sm px-1.5 text-ui-sm leading-4 text-muted transition-colors;
+  }
+  /* 24px 高的文字链接按钮：可点高度补到 32px（同样只上下扩）。 */
+  .ui-link::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 50%;
+    height: max(100%, 2rem);
+    transform: translateY(-50%);
+  }
+  .ui-link:hover {
+    background-color: var(--subtle-2);
+    color: var(--ink);
+  }
+  /* Editorial Ink 2.5（UPG-MODEL-BUTTON-005）：文字链接补 1px 下划线绘制。
+     只用 background-size 过渡（从 0 铺到 100%），不碰 border-bottom，避免行高抖动；
+     进 150ms / 出 120ms，减少动效时直接落到位。 */
+  .ui-link {
+    background-image: linear-gradient(currentColor, currentColor);
+    background-repeat: no-repeat;
+    background-position: 0 100%;
+    background-size: 0% 1px;
+    transition:
+      background-size var(--m-in) var(--m-ease),
+      background-color var(--m-out) var(--m-ease),
+      color var(--m-out) var(--m-ease);
+  }
+  .ui-link:hover {
+    background-size: 100% 1px;
+  }
+  /* 破坏性文字链接（「移除」「删除」这类不可逆操作）必须带颜色语义，不能和「改名」同款。 */
+  .ui-link-danger {
+    color: var(--danger);
+  }
+  .ui-link-danger:hover {
+    background-color: var(--danger-soft);
+    color: var(--danger);
+  }
+
+  /* 提示条（R21）：错误/提醒/普通提示统一骨架。
+     d.140 R2：此处曾第二遍定义 .ui-alert(gap-3)/.ui-alert-danger/.ui-alert-muted，
+     与模型页视觉层那份同名但间距不同，后定义胜出 → 同一类提示条两种间距。
+     已合并到上面唯一一份（gap-2 + 五色），这里不再重复定义。 */
+
+  /* ── 胶囊/徽标（展示件，不承载点击） ──
+   * Editorial Ink 2.5（UPG-CHAT-BADGE-008/009/011）：22px 高 / 6px 圆角 / 13px·500，
+   * 6px 状态点由 ::before 统一生成。纯中性 chip 用 --line 底 + muted 字，
+   * 语义态用 .ui-chip--warn / --ok / --danger / --accent 着色（13% tint + 25% ring）。
+   * --plain 去掉状态点，--live 让状态点 1.6s 呼吸（reduced-motion 下静止）。
+   */
+  .ui-chip {
+    @apply inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap leading-none text-muted;
+    height: 22px;
+    padding: 0 8px;
+    border-radius: 6px;
+    font-size: var(--text-ui-sm, 13px);
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    background-color: var(--subtle);
+    box-shadow: inset 0 0 0 1px var(--line);
+  }
+
+  .ui-chip::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background: currentColor;
+    opacity: 0.55;
+    flex-shrink: 0;
+  }
+
+  .ui-chip--plain::before {
+    display: none;
+  }
+
+  .ui-chip--accent {
+    background-color: color-mix(in oklab, var(--heming-accent) 13%, transparent);
+    color: var(--heming-accent);
+    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--heming-accent) 25%, transparent);
+  }
+
+  .ui-chip--accent::before {
+    background: var(--heming-accent);
+    opacity: 0.9;
+  }
+
+  .ui-chip--warn {
+    background-color: var(--warn-soft);
+    color: var(--warn);
+    box-shadow: inset 0 0 0 1px var(--warn-line);
+  }
+
+  .ui-chip--warn::before {
+    background: var(--warn);
+    opacity: 1;
+  }
+
+  .ui-chip--ok {
+    background-color: var(--success-soft);
+    color: var(--success);
+    box-shadow: inset 0 0 0 1px var(--success-line);
+  }
+
+  .ui-chip--ok::before {
+    background: var(--success);
+    opacity: 1;
+  }
+
+  .ui-chip--danger {
+    background-color: var(--danger-soft);
+    color: var(--danger);
+    box-shadow: inset 0 0 0 1px var(--danger-line);
+  }
+
+  .ui-chip--danger::before {
+    background: var(--danger);
+    opacity: 1;
+  }
+
+  /* 只读/来源徽标：铜色状态点（亮 #9a5a33 / 暗 #d99a6c），区别于普通 muted 点。 */
+  .ui-chip--note::before {
+    background: var(--editorial-rule);
+    opacity: 1;
+  }
+
+  .ui-chip--live::before {
+    animation: ui-chip-pulse 1.6s ease-in-out infinite;
+  }
+
+
+  @keyframes ui-chip-pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.35; }
+  }
+
+  /* UPG-CHAT-BADGE-017：独立的「还在跑」状态点。
+     Tailwind 的 animate-pulse 是 2s 且只到 50% 透明度，和 .ui-chip--live 的
+     1.6s / 100↔35% 不是一套节拍；这里把同一个 keyframe 抽出来给裸圆点用。 */
+  .ui-live-dot {
+    width: 6px;
+    height: 6px;
+    flex-shrink: 0;
+    border-radius: 999px;
+    background: var(--heming-accent);
+    animation: ui-chip-pulse 1.6s ease-in-out infinite;
+  }
+
+  /* 录音态用同一个 6px 呼吸点，但语义色是「正在占用麦克风」的 danger。 */
+  .ui-live-dot--danger {
+    background-color: var(--danger);
+  }
+
+  /* UPG-CHAT-MOTION-008：流式光标。
+     此前把「▌」直接拼进 Markdown 源串，行尾会切断 `**`/链接/表格这些还没闭合的
+     token，而且那是个 12px 全角方块，比正文还抢眼。现在改成挂在正文最后一个块元素上的
+     伪元素：不污染 Markdown 源、只在末行尾随，1s 呼吸 100↔25%；空正文时用 .ui-caret 兜底。 */
+  .ui-caret,
+  .markdown-body.is-streaming > :last-child::after {
+    display: inline-block;
+    width: 1.5px;
+    height: 1.05em;
+    border-radius: 1px;
+    background-color: var(--heming-accent);
+    vertical-align: -0.16em;
+    animation: ui-caret-blink 1s ease-in-out infinite;
+  }
+  .markdown-body.is-streaming > :last-child::after {
+    content: "";
+    margin-left: 3px;
+  }
+  @keyframes ui-caret-blink {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.25; }
+  }
+
+  /* 12px 线性旋转指示器：替代手写 animate-spin SVG / Unicode 转圈。 */
+  .ui-spin {
+    width: 12px;
+    height: 12px;
+    border-radius: 999px;
+    border: 1.5px solid color-mix(in oklab, currentColor 30%, transparent);
+    border-top-color: currentColor;
+    animation: ui-spin-rotate 700ms linear infinite;
+  }
+
+  @keyframes ui-spin-rotate {
+    to { transform: rotate(360deg); }
+  }
+
+  /* Editorial Ink 2.5（UPG-MODEL-MOTION-006）：异步按钮宽度保持状态机。
+     is-wait 时标签 opacity:0 留在文档流里撑住宽度，居中的 12px .ui-spin 覆盖其上；
+     is-done 时换成绿色对勾 1.2s 后回落到 idle。全程按钮宽度不抖动。 */
+  .ui-btn.is-wait > .ui-btn-label,
+  .ui-btn.is-done > .ui-btn-label {
+    opacity: 0;
+  }
+  .ui-btn.is-wait > .ui-btn-state,
+  .ui-btn.is-done > .ui-btn-state {
+    opacity: 1;
+  }
+  .ui-btn-state {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .ui-btn-state .ui-spin {
+    color: var(--heming-on-accent);
+  }
+  .ui-btn-ghost.is-wait .ui-btn-state .ui-spin,
+  .ui-btn-ghost.is-done .ui-btn-state .ui-spin {
+    color: var(--ink);
+  }
+  .ui-btn.is-done > .ui-btn-state {
+    color: var(--success, #1f7a4d);
+  }
+
+  /* Editorial Ink 2.5（UPG-MODEL-MOTION-001）：循环动画暂停盘 32px 视觉 +
+     44px 命中区（::after inset -6px），aria-pressed 表达切换态。
+     用于任何 >5s 的循环动效（实时链路、流光、呼吸点）。 */
+  .ui-pause {
+    @apply relative inline-flex shrink-0 items-center justify-center rounded-full border text-muted;
+    width: 32px;
+    height: 32px;
+    border-color: var(--line);
+    background-color: var(--subtle);
+    transition: color var(--m-out) var(--m-ease), border-color var(--m-out) var(--m-ease), transform var(--m-press) var(--m-ease);
+  }
+  .ui-pause::after {
+    content: "";
+    position: absolute;
+    inset: -6px; /* 32 + 12 = 44px 命中区 */
+    border-radius: inherit;
+  }
+  .ui-pause:hover {
+    color: var(--ink);
+    border-color: var(--line-strong);
+  }
+  .ui-pause:active {
+    transform: scale(0.94);
+    transition-duration: var(--m-press);
+  }
+  .ui-pause[aria-pressed="true"] {
+    color: var(--heming-accent);
+    border-color: var(--heming-accent);
+  }
+
+  /* 圆形数字角标（我的任务计数）：11px 仅此一处集中定义，避免散落的 text-[Npx]。 */
+  .ui-count-badge {
+    font-size: 11px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* ── 表格 ── */
+  .ui-table {
+    @apply w-full border-collapse text-left;
+  }
+  .ui-table th {
+    @apply border-b border-line-soft px-3 py-2 text-ui-sm font-medium text-muted;
+  }
+  .ui-table td {
+    @apply border-b border-line-soft px-3 py-2.5 text-ui-sm leading-5 text-ink;
+  }
+  .ui-table tr:last-child td {
+    @apply border-b-0;
+  }
+  .ui-table tbody tr:hover td {
+    background-color: var(--subtle);
+  }
+
+  /* ── 列表行（名册/会话/插件/技能等） ──
+   *
+   * 2026-11-14 审计 C3：全站列表行原有 4 套（divide-y + py-2 手拼、min-h-[40px]、
+   * 表格行、纯文字行），行高 32/40/44/56 四种。这里只留两档：
+   *   normal 48px（有副标题/操作的行）  dense 36px（纯名册/设置项）
+   * 横向对齐统一 px-4，配合 .ui-table 的 px-3 与卡片 p-4 形成「行内 12/16」节奏。
+   */
+  .ui-list-row {
+    @apply flex min-h-12 items-center gap-3 border-b border-line-soft px-4 text-ui-sm leading-5 text-ink transition-colors last:border-b-0;
+  }
+  .ui-list-row:hover {
+    background-color: var(--subtle);
+  }
+  .ui-list-row-dense {
+    @apply min-h-9 gap-2 px-3;
+  }
+
+  /*
+   * ── 行内操作按钮（Editorial Ink 2.5 · UPG-KNOW-BUTTON-005）──
+   * 列表行里的「更多操作」等次级按钮：精细指针下默认淡出、悬停/聚焦时淡入，
+   * 触摸与粗糙指针下常显（否则触屏根本没有 hover，入口等于消失）。
+   * 用 opacity 而不是 display:none —— display 会把按钮从 Tab 序里摘掉，
+   * 键盘用户就再也到不了这个入口。
+   */
+  .ui-row-action {
+    @apply inline-flex items-center justify-center;
+    transition:
+      opacity var(--m-out) var(--m-ease),
+      background-color var(--m-out) var(--m-ease),
+      color var(--m-out) var(--m-ease);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .ui-row-action {
+      opacity: 0;
+    }
+    .group:hover .ui-row-action,
+    .ui-row-action:focus-visible {
+      opacity: 1;
+    }
+  }
+
+  /* UPG-CHAT-MOTION-011：通用的「悬停显隐」。
+   * 与 .ui-row-action 同一套指针门控，但只动 opacity（不限 display/inline-flex），
+   * 收起时补 pointer-events:none，避免看不见的按钮仍然吃点击。
+   * 进 150ms / 出 120ms 非对称（CSS 过渡按目标态取时长）。
+   * .ui-reveal-soft 给拖拽手柄这类「弱提示」用：触屏下留 45% 可见度，不至于完全摸不到。 */
+  /* UPG-CHAT-DESIGN-016：会话行右侧的时间戳默认显示，精确指针悬停/聚焦时让位给「更多」按钮。
+     两者绝对定位在同一格里，所以标题宽度不会被按钮出现挤动。 */
+  .ui-row-time {
+    transition: opacity var(--m-out) var(--m-ease);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .group:hover .ui-row-time,
+    .group:focus-within .ui-row-time {
+      opacity: 0;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .ui-row-time {
+      transition: none;
+    }
+  }
+  .ui-reveal {
+    opacity: 1;
+    transition: opacity var(--m-in) var(--m-ease);
+  }
+  .ui-reveal-soft {
+    opacity: 0.45;
+    transition: opacity var(--m-in) var(--m-ease);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .ui-reveal {
+      opacity: 0;
+      pointer-events: none;
+      transition-duration: var(--m-out);
+    }
+  .ui-reveal-soft {
+      opacity: 0.3;
+      transition-duration: var(--m-out);
+    }
+    .group:hover .ui-reveal,
+    .group:focus-within .ui-reveal,
+    .ui-reveal:focus-visible {
+      opacity: 1;
+      pointer-events: auto;
+      transition-duration: var(--m-in);
+    }
+    .group:hover .ui-reveal-soft,
+    .ui-reveal-soft:focus-visible {
+      opacity: 1;
+      transition-duration: var(--m-in);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .ui-reveal,
+  .ui-reveal-soft {
+      transition: none !important;
+    }
+  }
+
+  /* Editorial Ink 2.5（UPG-KNOW-DESIGN-004）：CodeMirror 聚焦指示。
+   * 编辑器自身 &.cm-focused 必须 outline:none（否则浏览器默认蓝框会盖住描边），
+   * 因此把可见焦点环上移到外层容器，用 inset 描边——不占布局、不改尺寸、0s 出现。 */
+  .ui-editor-focus:focus-within {
+    box-shadow: inset 0 0 0 2px color-mix(in oklab, var(--heming-accent) 42%, transparent);
+  }
+
+  /* ── 空态 ──
+   * 全站统一为「编辑部式」左对齐：标题靠左、说明在下方，靠字号与留白形成层级，
+   * 不再居中堆叠成「大标题 + 小字 + 按钮」的通用模板。
+   * 需要居中的少数场景（如全屏降级页）由 EmptyState 的 align="center" 显式加回。 */
+  .ui-empty {
+    @apply flex flex-col items-start justify-center gap-2 px-6 py-10 text-left;
+  }
+  .ui-empty-title {
+    @apply text-ui-sm font-semibold leading-5 text-ink;
+  }
+  .ui-empty-desc {
+    @apply max-w-[420px] text-ui-sm leading-5 text-muted;
+  }
+  .ui-empty-actions {
+    @apply mt-1 flex items-center gap-2;
+  }
+
+  /* ── 骨架块 ──
+   * UPG-MODEL-MOTION-002：从「整块呼吸的胖矩形」改成形状匹配的细行 + 1.8s 斜向微光。
+   * .ui-skeleton 仍是通用细条（Skeleton.tsx 复用），新增 .ui-skeleton-row 供文件列表
+   * 这种「文件名 + 元信息 + 右侧操作槽」的加载态按真实 DOM 结构占位，消除布局跳动。
+   * 微光只动 background-position（不触发布局），reduced-motion 下完全静止。
+   */
+  .ui-skeleton {
+    @apply rounded-sm;
+    background-color: var(--line-soft);
+    background-image: linear-gradient(
+      90deg,
+      transparent 0%,
+      color-mix(in oklab, var(--surface) 60%, transparent) 50%,
+      transparent 100%
+    );
+    background-size: 200% 100%;
+    background-position: 150% 0;
+    animation: ui-skeleton-shimmer 1.8s linear infinite;
+  }
+  .ui-skeleton-row {
+    @apply flex items-center gap-2 py-2;
+    border-bottom: 1px solid var(--line);
+  }
+  .ui-skeleton-row:last-child {
+    border-bottom: 0;
+  }
+  /* 加载态通用行：文案前挂 12px .ui-spin，aria-busy 语义由调用方给。 */
+  .ui-loading {
+    @apply inline-flex items-center gap-2;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .ui-skeleton {
+      animation: none;
+      background-image: none;
+    }
+    .ui-loading > .ui-spin {
+      animation: none;
+      opacity: 0.7;
+    }
+  }
+
+  /*
+   * ── 插件区视觉层（2026-11 UI/UX 轮）──────────────────────────────
+   *
+   * d.138：去掉 hero 右上角的 radial 光晕球与状态点的外发光——
+   *   · 光晕是模板化的「AI 感」装饰（unslop: radial glow / blurred orb），
+   *     它不承载信息，只是让空页面显得有内容；
+   *   · 状态点靠实心色 + 文字标签识别，不需要 3px 光环。
+   * 保留的是有语义的部分：8% 主题色图标砖、启用态左侧 2px 竖条、
+   * 悬停抬 1px。层次靠留白与分割线建立，不靠发光。
+   */
+  /* 2026-11 UI/UX 轮留下的 `.plugin-hero` 卡片壳已随 d.138 一并删除：
+     能力统计不再是一张「hero 大卡」，而是页面上直接排的标题行 + 数字格，
+     避免卡套卡。有语义的部分（图标砖、启用竖条、悬停位移）仍在下面。 */
+  /*
+   * UPG-PLG-BADGE-001：插件图标砖改成与 `.ic-tile` / 厂商品牌瓷片同一套瓷片语言。
+   *
+   * 旧版是「8% 主题色底 + 14% 主题色描边」，六处调用点还各写 h-7/h-8/h-9 三种尺寸，
+   * 亮色像贴纸、暗色没有内高光。现在统一成：表面混色底 + 1px 发丝边 + 0 1px 2px 投影，
+   * 暗色换 panel 底并补 inset 顶部内高光；尺寸由调用方给（卡片/弹窗 40px、紧凑头 32px）。
+   */
+  .plugin-icon-tile {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    border-radius: 11px;
+    border: 1px solid var(--line);
+    background: color-mix(in oklab, var(--surface) 72%, var(--subtle));
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
+    color: var(--ink);
+    font-family: var(--heming-font-display);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.01em;
+  }
+  [data-theme="dark"] .plugin-icon-tile {
+    background: var(--panel);
+    box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.06);
+  }
+  /* 紧凑头（插件包页标题、系统插件行）用 32px 一档，圆角跟着收到 9px。 */
+  .plugin-icon-tile--compact {
+    border-radius: 9px;
+  }
+  /* UPG-PLG-MOTION-001：静态卡不再整卡抬起。
+   * 这些卡（插件卡/包卡/系统卡/能力单元）本身就是一块区域，卡里还有开关与按钮；
+   * 整卡「抬起 + 悬浮阴影」会让人以为整卡可点，触屏上 hover 还会粘住。
+   * 现在只有真正整卡可点的卡（首页入口卡）挂 .plugin-card--interactive 才抬起。 */
+  .plugin-card {
+    position: relative;
+    overflow: hidden;
+    transition:
+      border-color var(--m-out) var(--m-ease),
+      box-shadow var(--m-out) var(--m-ease),
+      transform var(--m-out) var(--m-ease);
+  }
+  /* 抬起只在精确指针下生效：150ms 进、120ms 出，位移 2px 且只给可点卡片。 */
+  @media (hover: hover) and (pointer: fine) {
+    .plugin-card--interactive:hover {
+      transform: translateY(-2px);
+      border-color: color-mix(in oklab, var(--ink) 16%, transparent);
+      box-shadow: 0 14px 32px -18px rgb(0 0 0 / 0.16);
+      transition-duration: var(--m-in);
+      transition-timing-function: var(--m-ease-enter);
+    }
+    [data-theme="dark"] .plugin-card--interactive:hover {
+      box-shadow: 0 14px 32px -18px rgb(0 0 0 / 0.65);
+    }
+  }
+  /* 启用态只用一条 2px 的左侧竖条提示，不整卡染色。 */
+  .plugin-card[data-enabled="true"]::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 14px;
+    bottom: 14px;
+    width: 2px;
+    border-radius: 2px;
+    background: var(--heming-accent);
+    opacity: 0.8;
+  }
+  /*
+   * UPG-PLG-BADGE-004：`.plugin-dot`（裸 7px 圆点 + data-off/data-warn）升级成
+   * `.ic-state` 状态指示器——6px 圆点 + 13px/500 文字，点与词一起承担语义，
+   * 不再靠「点变灰了你自己猜」。三档：on（成功）/ warn（部分）/ off（停用）。
+   */
+  .ic-state {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--text-ui-sm);
+    font-weight: 500;
+    line-height: 1.5;
+    color: var(--muted);
+  }
+  .ic-state__dot {
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    flex-shrink: 0;
+    border-radius: 9999px;
+    background: var(--muted);
+  }
+  .ic-state[data-state="on"] .ic-state__dot {
+    background: var(--success);
+  }
+  .ic-state[data-state="warn"] .ic-state__dot {
+    background: var(--warn);
+  }
+  .ic-state[data-state="off"] .ic-state__dot {
+    background: var(--muted);
+  }
+  /* UPG-CORE-SELECT-004：删除已经无人使用的 .plugin-segment（第三套分段控件），
+     全站分段只留 .ui-segment-group / .ui-segment。 */
+  /* 状态徽标：用主题变量混色，亮/暗都保持同一语义，不再写死粉彩底色。 */
+  .plugin-tone-neutral {
+    border-color: var(--line);
+    background-color: var(--subtle-2);
+    color: var(--muted);
+  }
+  .plugin-tone-ok {
+    border-color: color-mix(in srgb, var(--success) 30%, transparent);
+    background-color: color-mix(in srgb, var(--success) 10%, transparent);
+    color: var(--success);
+  }
+  .plugin-tone-info {
+    border-color: color-mix(in srgb, var(--heming-accent) 26%, transparent);
+    background-color: color-mix(in srgb, var(--heming-accent) 8%, transparent);
+    color: var(--ink);
+  }
+  .plugin-tone-warn {
+    border-color: color-mix(in srgb, var(--warn) 30%, transparent);
+    background-color: color-mix(in srgb, var(--warn) 10%, transparent);
+    color: var(--warn);
+  }
+  .plugin-tone-danger {
+    border-color: var(--danger-line);
+    background-color: var(--danger-soft);
+    color: var(--danger);
+  }
+  /* 全站入场动画共用一个关键帧与三档时长：plugin-rise 与 rta-enter 只是同一效果的两个名字。 */
+  .plugin-rise {
+    animation: ui-enter var(--transition-duration-slow) var(--ease-out-soft) both;
+  }
+  .plugin-dialog-pop {
+    animation: ui-pop var(--transition-duration-base) var(--ease-out-soft) both;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .plugin-card,
+    .plugin-card--interactive:hover {
+      transform: none;
+      transition: none;
+    }
+    .plugin-rise,
+    .plugin-dialog-pop {
+      animation: none;
+    }
+  }
+}
+
+@keyframes ui-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes ui-pop {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.992);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}

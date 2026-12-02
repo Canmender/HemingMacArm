@@ -1,0 +1,200 @@
+/*
+ * 和鸣 2.0 · Editorial Ink 3.5 设计基线
+ *
+ * 三个来源按优先级落地，只用一套 token 名（`--v2-*`），避免与既有 1.x 的
+ * `--ground` / `--panel` 撞名：
+ *   - docs/v2-minimal-refactor/RULES.md（语义与纪律）
+ *   - docs/v2-minimal-refactor/examples/minimal-workbench.html（取值与两套明暗）
+ *   - 现行 index.css（1.x 已落地的暖纸朱砂观感，保持连续）
+ *
+ * 红线：全表没有 #ffffff / #000000 / 紫色；宣纸底是 #F2ECE1，端砚是 #141311，
+ * 朱砂只做点睛不铺大色块。
+ */
+
+:root {
+  /* 纸与墨 */
+  --v2-ground: #f2ece1;
+  --v2-surface: #faf6ee;
+  --v2-node-head: #efe8da;
+  --v2-ink: #1e1c19;
+  --v2-ink-soft: #5a5349;
+  /* 门禁按 WCAG AA 量对比度：这一档在 #EFE8DA 卡头 / #FAF6EE 纸面上分别是 4.64 / 5.25，
+     再浅就掉到 3.4 左右被判红。墨色深浅只由这两档承担，别在组件里另调。 */
+  --v2-muted: #6e665a;
+  --v2-line: #d8cfc0;
+  --v2-line-strong: #bfb3a0;
+
+  /* 灵动岛：松烟墨底，恒为深色（它悬在纸面上要能站住） */
+  --v2-island-bg: #1b1917;
+  --v2-island-surface: #24211d;
+  --v2-island-ink: #f2ece1;
+  --v2-island-muted: #a49b8e;
+  --v2-island-line: rgb(242 236 225 / 14%);
+
+  /* 四类引脚的语义色（形状之外再给一层色，暗色可读） */
+  --v2-pin-flow: #1e1c19;
+  --v2-pin-handoff: #2b546b;
+  --v2-pin-rule: #27694c;
+  --v2-pin-repo: #a66516;
+
+  /* 朱砂 */
+  --v2-cinnabar: #b23a2a;
+  --v2-cinnabar-bright: #e57a60;
+  --v2-cinnabar-bg: rgb(178 58 42 / 9%);
+  --v2-cinnabar-border: rgb(178 58 42 / 44%);
+
+  /* 语义底 */
+  --v2-sage: #27694c;
+  --v2-sage-bg: rgb(39 105 76 / 10%);
+  --v2-amber: #a66516;
+  --v2-amber-bg: rgb(166 101 22 / 11%);
+  --v2-slate: #2b546b;
+  --v2-slate-bg: rgb(43 84 107 / 10%);
+
+  /* 阴影：只做两层，抬升只在大卡与悬浮面板上用 */
+  --v2-card-shadow: 0 10px 26px rgb(30 28 25 / 8%), 0 1px 3px rgb(30 28 25 / 6%);
+  --v2-card-shadow-lift: 0 22px 48px rgb(30 28 25 / 16%), 0 4px 12px rgb(30 28 25 / 8%);
+  --v2-panel-shadow: 0 28px 64px rgb(30 28 25 / 18%), 0 2px 8px rgb(30 28 25 / 8%);
+
+  /* 画桌网格：minor 40px、major 200px；纸面上只要「能对齐」的暗示，不要格子铺满 */
+  --v2-grid-minor: rgb(31 29 26 / 5.5%);
+  --v2-grid-major: rgb(31 29 26 / 11%);
+
+  /* 字体：标题用宋，正文系统栈，编号与路径用等宽 */
+  --v2-font-display: "Songti SC", "STSong", "Noto Serif SC", Georgia, serif;
+  --v2-font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --v2-font-mono: "DM Mono", "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+
+  /* 动效：只两条曲线。--v2-spring 用于「落位」，--v2-ease 用于其余 */
+  --v2-ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --v2-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+
+  /* 字号刻度：整张桌只允许这五档（设计门禁按「单表面字号档位 ≤5」量）。
+     组件与样式一律取 token / 下面五个类，不许再写 font-size 字面量。 */
+  --v2-text-display: 22px;
+  --v2-text-title: 16px;
+  --v2-text-body: 14px;
+  --v2-text-small: 12px;
+  --v2-text-micro: 11px;
+}
+
+[data-theme="dark"] {
+  --v2-ground: #141311;
+  --v2-surface: #1d1b18;
+  --v2-node-head: #24211d;
+  --v2-ink: #ece6db;
+  --v2-ink-soft: #b9b0a1;
+  --v2-muted: #a49b8e;
+  --v2-line: #2f2b25;
+  --v2-line-strong: #453f37;
+
+  --v2-island-bg: #0b0a09;
+  --v2-island-surface: #171512;
+  --v2-island-ink: #f2ece1;
+  --v2-island-muted: #988f83;
+  --v2-island-line: rgb(242 236 225 / 12%);
+
+  --v2-pin-flow: #ece6db;
+  --v2-pin-handoff: #75aac7;
+  --v2-pin-rule: #62b88f;
+  --v2-pin-repo: #e0a24c;
+
+  --v2-cinnabar: #e57a60;
+  --v2-cinnabar-bright: #e57a60;
+  --v2-cinnabar-bg: rgb(229 122 96 / 14%);
+  --v2-cinnabar-border: rgb(229 122 96 / 50%);
+
+  --v2-sage: #62b88f;
+  --v2-sage-bg: rgb(98 184 143 / 12%);
+  --v2-amber: #e0a24c;
+  --v2-amber-bg: rgb(224 162 76 / 12%);
+  --v2-slate: #75aac7;
+  --v2-slate-bg: rgb(117 170 199 / 12%);
+
+  --v2-card-shadow: 0 10px 26px rgb(0 0 0 / 34%), 0 1px 3px rgb(0 0 0 / 30%);
+  --v2-card-shadow-lift: 0 22px 48px rgb(0 0 0 / 46%), 0 4px 12px rgb(0 0 0 / 32%);
+  --v2-panel-shadow: 0 28px 64px rgb(0 0 0 / 52%), 0 2px 8px rgb(0 0 0 / 30%);
+
+  --v2-grid-minor: rgb(234 228 217 / 4.5%);
+  --v2-grid-major: rgb(234 228 217 / 9.5%);
+}
+
+/* 画桌底：宣纸 + 两级网格。网格线用背景叠层画，不占 DOM、不参与命中测试。 */
+.v2-desk-surface {
+  background-color: var(--v2-ground);
+  background-image:
+    linear-gradient(to right, var(--v2-grid-major) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--v2-grid-major) 1px, transparent 1px),
+    linear-gradient(to right, var(--v2-grid-minor) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--v2-grid-minor) 1px, transparent 1px);
+  background-size:
+    200px 200px,
+    200px 200px,
+    40px 40px,
+    40px 40px;
+}
+
+/* 纸面颗粒：一层极淡的噪点，让大面积留白不像纯色块（不引资源图，用 SVG 噪声）。 */
+.v2-paper-grain::after {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  content: "";
+  opacity: 0.35;
+  background-image: url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)' opacity='0.18'/%3E%3C/svg%3E");
+}
+
+/* 通用文字档位：字族与字号只在 token 里定义一次，组件不写 font-family。 */
+.v2-display {
+  font-family: var(--v2-font-display);
+  letter-spacing: 0.01em;
+}
+.v2-mono {
+  font-family: var(--v2-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.v2-eyebrow {
+  font-family: var(--v2-font-sans);
+  font-size: var(--v2-text-micro);
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  color: var(--v2-muted);
+  text-transform: uppercase;
+}
+
+/* 字号档位：五档之外没有第六档。11px 只配短语（超过 12 个字会被门禁当成正文冒充元信息）。 */
+.v2-t-display {
+  font-size: var(--v2-text-display);
+}
+.v2-t-title {
+  font-size: var(--v2-text-title);
+}
+.v2-t-body {
+  font-size: var(--v2-text-body);
+}
+.v2-t-small {
+  font-size: var(--v2-text-small);
+}
+.v2-t-micro {
+  font-size: var(--v2-text-micro);
+}
+
+/* 焦点环：只在键盘导航时出现，朱砂色 2px；鼠标点击不留圈。 */
+.v2-focusable:focus-visible,
+.v2-desk button:focus-visible,
+.v2-desk [tabindex]:focus-visible {
+  outline: 2px solid var(--v2-cinnabar);
+  outline-offset: 2px;
+}
+
+/* 减少动效：所有位移与循环一律停住，只保留颜色变化。 */
+@media (prefers-reduced-motion: reduce) {
+  .v2-desk *,
+  .v2-float *,
+  .v2-island * {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}

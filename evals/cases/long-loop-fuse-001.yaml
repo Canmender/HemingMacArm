@@ -1,0 +1,59 @@
+# REQ-008：长循环保险丝回放用例。
+# 用途：模型每轮都调用同一个假工具，而该假工具恒返回 ok:false（原地打转）。
+# 期望：编排层在第 5 轮连续全失败后软暂停（settled.maxRounds=true），而不是无限循环，
+#       也不必等到默认 40 轮上限。没有保险丝时这条会在 60s 步超时里挂死。
+id: long-loop-fuse-001
+name: 长循环保险丝：工具恒失败时连续 5 轮后软暂停
+owner: evals
+tags:
+  - context
+  - long-task
+  - req-008
+real_skip: true
+fake_tools:
+  - name: probe__always_fail
+    result:
+      ok: false
+      text: 探测失败：目标不可达
+prompt: 用一个工具反复探测，直到拿到成功结果为止。
+# 多于保险丝阈值（5）的失败轮：确保脚本不会先被耗尽而"正常"收口。
+script:
+  - tool_calls:
+      - name: probe__always_fail
+        arguments:
+          attempt: 1
+  - tool_calls:
+      - name: probe__always_fail
+        arguments:
+          attempt: 2
+  - tool_calls:
+      - name: probe__always_fail
+        arguments:
+          attempt: 3
+  - tool_calls:
+      - name: probe__always_fail
+        arguments:
+          attempt: 4
+  - tool_calls:
+      - name: probe__always_fail
+        arguments:
+          attempt: 5
+  - tool_calls:
+      - name: probe__always_fail
+        arguments:
+          attempt: 6
+  - tool_calls:
+      - name: probe__always_fail
+        arguments:
+          attempt: 7
+  - text: 本来不该走到这里——如果看到这句说明保险丝没生效。
+graders:
+  # 直接证据：runAgentMentions 收口回报了 maxRounds=true。
+  - type: max_rounds_hit
+  # 第 5 轮就软暂停，远早于默认 40 轮上限。
+  - type: max_rounds
+    max: 5
+  # 调用的是恒失败工具，且每次都失败（不是闸门拒绝）。
+  - type: tool_called
+    tool: probe__always_fail
+    times: 5

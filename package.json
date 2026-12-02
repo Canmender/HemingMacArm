@@ -1,0 +1,33 @@
+{
+  "name": "heming-mac-arm",
+  "private": true,
+  "version": "420.4.219",
+  "hemingVersion": "d.420.4.219.15",
+  "description": "和鸣 macOS ARM64 桌面主节点（独立源码仓，单向承接 D:/Heming）",
+  "scripts": {
+    "sync:baseline": "node scripts/sync-baseline.mjs",
+    "sync:check": "node scripts/sync-baseline.mjs --dry-run",
+    "build": "pnpm -r build",
+    "test": "pnpm -r test",
+    "typecheck": "pnpm --filter @heming/shared build && pnpm --filter @heming/agent-core build && pnpm -r typecheck",
+    "test:darwin": "node --test packages/desktop/platform/darwin/*.test.js packages/desktop/data-root.test.js packages/desktop/path-guard.test.js",
+    "build:web": "node scripts/build-desktop-web.mjs",
+    "dist:mac:arm64": "pnpm smoke:desktop && node scripts/mac/build-mac.mjs",
+    "test:desktop": "node --test packages/desktop/*.test.js packages/desktop/platform/darwin/*.test.js",
+    "smoke:desktop": "pnpm --filter @heming/desktop smoke"
+  },
+  "engines": {
+    "node": ">=24",
+    "pnpm": ">=10"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "electron"
+    ]
+  },
+  "devDependencies": {
+    "js-yaml": "^5.5.0",
+    "tsx": "^4.23.15"
+  },
+  "packageManager": "pnpm@10.33.2"
+}

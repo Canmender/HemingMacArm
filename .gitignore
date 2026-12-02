@@ -1,0 +1,140 @@
+.superpowers/
+node_modules/
+dist/
+release/
+.env
+.worktrees/
+.claude/
+packages/server/data/
+data/
+
+# electron-builder 误落在仓库根的产物目录
+@hemingdesktop/
+
+# 桌面端要嵌入的 web 产物（scripts/build-desktop-web.mjs 生成，打包时打进 resources/web）
+packages/desktop/web-dist/
+
+# 内置运行时（380MB：Python 3.12 + 200+ 个 MCP 服务包）
+# 由 scripts/prepare-runtime.mjs 构建、scripts/build-desktop.mjs 打进安装包。
+# 属于**本机构建产物**，不入版本库：
+#   - 体积太大（单个 .pyc 就够撑爆仓库）
+#   - 内容是第三方包，与源码无关，变了也不该产生 diff
+# 需要重建时跑 prepare-runtime.mjs（见 docs/DEVELOPMENT.md / docs/OPERATIONS.md）
+packages/desktop/runtime/
+
+# 本机项目记忆（WorkBuddy 的项目级日志，属机器本地状态）
+.workbuddy/
+
+# 临时脚本与缓存（截图、探测页、构建缓存）
+.tmp/
+.tmp-bench*/
+
+# vite / vitest 运行时在包目录里留下的临时文件
+*.timestamp-*.mjs
+_tmp_*
+
+# Python 字节码（InfoHub 随源码并入，但缓存不入库）
+__pycache__/
+*.pyc
+
+# InfoHub 的本机配置与归档只属于设备，不进仓库
+packages/infohub/config.json
+packages/infohub/data/
+
+# 内置 magpie CLI（约 70MB，构建时由 scripts/fetch-magpie.mjs 下载并校验；只留 .gitkeep）
+packages/desktop/resources/magpie/magpie-core*
+packages/desktop/resources/magpie/*.download
+
+# 国产智能体随包预置（bun 1.4.2 + 6 个社区插件，约 100MB+）
+# 构建期由 scripts/build-magpie-domestic.mjs 生成、scripts/build-desktop.mjs 打进安装包；
+# 属本机构建产物，不入版本库（重建见脚本头部说明）。
+packages/desktop/resources/magpie-domestic/
+
+# 本机自检日志（不属于仓库内容）
+d[0-9]*-selfcheck-*.log
+
+# 云端插件仓库的发布产物（部署数据，不入库；由 scripts/publish-plugin.mjs 生成/同步）
+plugins-catalog/
+
+# magpie 内核源码（MIT，随仓库内置，从源码构建）
+# 源码位于 vendor/magpie-core/，已纳入版本库：fresh clone 后由
+# scripts/build-magpie-core.mjs 直接从源码编译出 magpie-core.exe，
+# 不依赖任何外部下载的二进制。随 CLI 分发的公开 OAuth 凭据已在源码中拆分并 allowlist（见其 PROVENANCE.md）。
+# 只有构建产物 magpie-core.exe 本身不入库（见上方 resources/magpie 规则）。
+
+# 选装模块包（信息中枢引擎等）的构建输入与发布产物：依赖来自 PyPI，不入库
+.tmp-engine-lib/
+module-catalog/
+
+# 模块引擎依赖下载与下载测试的临时产物
+.tmp-engine-wheels/
+.tmp-module-dl/
+
+# tsc -b 的增量构建信息（每次 typecheck 都会重写，不入库）
+*.tsbuildinfo
+
+# 本地 UI 自检临时目录（Electron userData / 截图，不入库）
+.ui-check-tmp/
+# 跨语言联调测试的临时工作目录（进程退出后句柄可能还占着一小会儿）
+.tmp-pipeline-live-*/
+# 在仓库根跑 agent-pipeline 测试的产物（cwd 决定落地）
+runs.jsonl
+agent-pipeline.db
+.coverage
+pytest-of-*/
+
+# 临时日志（跑量测/测试时落在工作区里的 .log 不进版本库）
+*.log
+
+# 探索性 agent 在仓库根落的学习笔记 / 临时解包目录（不是项目文件，别误提交、也别进部署包）
+/study/
+/tmp/
+
+# 智能体评测的运行报告（每次跑都生成，不入库；用例/夹具/基线入库，见 evals/README.md）
+evals/reports/
+
+# 评测夹具里的两个真 git 仓库（含 .git 与悬空提交/reflog，无法入库）：
+# 由 evals/tools/make-bench-fixtures.cjs 确定性生成，克隆后第一次跑评测时自动重建。
+evals/fixtures/bench-fix-git/
+evals/fixtures/bench-git-leak-recovery/
+# 夹具需要 .log 作为测试素材（根 *.log 规则会误伤），以及 .env
+!evals/fixtures/**/*.log
+!evals/fixtures/**/.env
+
+# 会话级调研/规划笔记与下载的技能包：不是产品文件，不进版本库，也不进安装包
+/.heming-core-opt/
+/.heming-cleanup-plan/
+/.taste-skill/
+/task_plan.md
+/findings.md
+/progress.md
+/DESKTOP-RELAY-HANDOFF.md
+/comtypes-gen-*.lock
+
+# Agent 并行 worktree、持久化施工计划与本机临时日志（不进仓库、不进安装包）
+/.agents/
+/.planning/
+
+# 已废弃的一次性重构草稿目录
+/.heming-cli-boundary/
+
+# 安装程序与桌面产物的独立 release 目录
+/packages/setup/release/
+/packages/desktop/release/
+
+# agent-pipeline 的本机数据库、流水、虚拟环境与临时目录
+/services/agent-pipeline/tmp*/
+/services/agent-pipeline/*.db
+/services/agent-pipeline/runs.jsonl
+/services/agent-pipeline/.venv/
+
+
+# 服务端部署包产物（可重建，不进版本库）
+/packages/server/release/
+# Rust Cargo 构建产物（native-core / agent-pipeline 等）
+target/
+
+# Python 测试与虚拟环境缓存
+.pytest_cache/
+.venv/
+.coverage

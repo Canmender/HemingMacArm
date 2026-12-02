@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "infohub"
+version = "0.1.0"
+description = "本地优先的 QQ / 微信信息采集与查看器（核心采集极简版）"
+requires-python = ">=3.11"
+# 核心采集默认仅保留 QQ/微信本地库解密必需依赖；重型 UI/语音/机器人包全部拆为 optional。
+dependencies = [
+    "wechatauto-replica>=1.2.8",
+    "zstandard>=0.22",
+    "cryptography>=42",
+]
+
+[project.optional-dependencies]
+ui = ["PySide6-Essentials>=6.6", "Pillow>=10"]
+voice = ["sherpa-onnx>=1.10", "pilk>=0.2.4"]
+wecom = ["wecom-aibot-python-sdk>=1.0.2"]
+schedule-sat = ["ortools>=9.10"]
+full = [
+    "PySide6-Essentials>=6.6",
+    "Pillow>=10",
+    "sherpa-onnx>=1.10",
+    "pilk>=0.2.4",
+    "wecom-aibot-python-sdk>=1.0.2",
+]
+
+[tool.setuptools.packages.find]
+include = ["infohub*"]

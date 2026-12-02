@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<title>和鸣</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; }
+  html {
+    /* 与新开屏 MP4 的主背景一致；原生 BrowserWindow 也使用同一个颜色。 */
+    --splash-bg: #fefefe;
+    --ink: #1a1a1a;
+    --seal: #a63d2e;
+  }
+  body {
+    background: var(--splash-bg);
+    overflow: hidden;
+  }
+  .scene { position: relative; width: 100%; height: 100%; background: var(--splash-bg); }
+
+  /* 原视频前 5 秒是正常路径的唯一视觉源。object-fit: contain 保护完整构图，
+     左右/上下留白用与视频一致的 #fefefe 填满。 */
+  .video-stage {
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    width: min(55vw, calc(55vh * 16 / 9), 1408px);
+    height: auto;
+    aspect-ratio: 16 / 9;
+    background: #fefefe;
+    pointer-events: none;
+  }
+  .splash-video {
+    width: 100%;
+    height: 100%;
+    display: block;
+    object-fit: contain;
+    background: #fefefe;
+  }
+  /* 视频编码会把纯白边缘渲染成 254~255；内侧同色羽化把硬边过渡回页面底色。 */
+  .video-stage::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    box-shadow: inset 0 0 28px 10px var(--splash-bg);
+  }
+
+  /* 视频加载/解码失败时的内嵌字形兜底；默认完全不可见。 */
+  .wordmark {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: min(62vw, 780px);
+    height: auto;
+    transform: translate(-50%, -50%);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 240ms cubic-bezier(.2, .8, .2, 1);
+  }
+  .wordmark.is-fallback { opacity: 1; }
+  .wordmark path {
+    fill: none;
+    stroke: var(--ink);
+    stroke-width: 3.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .wordmark-dot { fill: var(--seal); opacity: 0; }
+  .wordmark-dot.visible { opacity: 1; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .wordmark { transition: none !important; }
+  }
+</style>
+</head>
+<body>
+<div class="scene" id="scene">
+  <!-- 视频必须解包在 asar 外：Chromium 的 media 栈无法在 asar 内做 range 请求。 -->
+  <div class="video-stage" id="videoStage">
+    <video class="splash-video" id="splashVideo" playsinline preload="auto"
+      src="./assets/splash-heming-5s.mp4" type="video/mp4"></video>
+  </div>
+
+  <svg class="wordmark" id="wordmark" viewBox="0 0 400 150" aria-hidden="true">
+    <path d="M 55 23 C 53 47, 48 75, 44 99" />
+    <path d="M 109 23 C 107 47, 102 75, 98 99" />
+    <path d="M 49 65 C 63 62, 85 60, 101 59" />
+    <path d="M 165 92 C 161 96, 149 99, 137 97 C 126 95, 121 88, 122 80 C 123 70, 133 63, 147 62 C 159 61, 167 67, 168 73 C 169 76, 169 77, 169 79 C 155 80, 139 80, 124 81" />
+    <path d="M 187 101 L 187 73 C 187 63, 192 59, 197 59 C 202 59, 207 63, 207 73 L 207 101 L 207 73 C 207 63, 212 59, 217 59 C 222 59, 227 63, 227 73 L 227 101 L 227 73 C 227 63, 232 59, 237 59 C 242 59, 247 63, 247 73 L 247 101" />
+    <path d="M 269 65 C 268 77, 267 89, 266 101" />
+    <path d="M 269 49 L 269 53" />
+    <path d="M 287 101 L 287 73 C 287 63, 292 59, 297 59 C 302 59, 307 63, 307 73 L 307 101" />
+    <path d="M 327 65 C 335 55, 353 57, 354 71 C 355 85, 343 95, 331 93 C 322 91, 320 83, 324 77" />
+    <path d="M 354 71 C 356 89, 356 107, 351 119 C 345 131, 329 129, 331 117 C 333 107, 345 105, 353 111" />
+    <circle class="wordmark-dot" id="wordmark-dot" cx="371" cy="101" r="4" />
+  </svg>
+</div>
+<script>
+  (function () {
+    "use strict";
+
+    var VIDEO_MS = 5000;
+    var DRAW_MS = 3000;
+    var videoEl = document.getElementById('splashVideo');
+    var reducedQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+    var reduced = reducedQuery.matches;
+    var usedFallback = false;
+    var readySent = false;
+    var doneSent = false;
+
+    function splashBridge() {
+      return window.hemingSplash || null;
+    }
+
+    function reportReady() {
+      if (readySent) return;
+      readySent = true;
+      var bridge = splashBridge();
+      if (bridge && typeof bridge.ready === 'function') bridge.ready();
+    }
+
+    function reportDone() {
+      if (doneSent) return;
+      doneSent = true;
+      var bridge = splashBridge();
+      if (bridge && typeof bridge.done === 'function') bridge.done();
+    }
+
+    /* ---- 兜底：视频失败时用内嵌字形运笔，仍按 5s 结束 ---- */
+    function runWrite(onDone) {
+      var paths = Array.prototype.slice.call(document.querySelectorAll('#wordmark path'));
+      var lengths = paths.map(function (p) { return p.getTotalLength(); });
+      var total = lengths.reduce(function (a, b) { return a + b; }, 0) || 1;
+      var schedule = [];
+      var cursor = 0;
+      for (var i = 0; i < paths.length; i++) {
+        var dur = (lengths[i] / total) * DRAW_MS;
+        schedule.push({ start: cursor, end: cursor + dur, len: lengths[i] });
+        cursor += dur;
+        paths[i].style.strokeDasharray = String(lengths[i]);
+        paths[i].style.strokeDashoffset = String(lengths[i]);
+      }
+      var t0 = null;
+      function tick(now) {
+        if (t0 === null) t0 = now;
+        var t = now - t0;
+        for (var j = 0; j < paths.length; j++) {
+          var s = schedule[j];
+          var raw = t <= s.start ? 0 : t >= s.end ? 1 : (t - s.start) / (s.end - s.start);
+          var prog = raw >= 1 ? 1 : 1 - Math.pow(1 - raw, 2.2);
+          paths[j].style.strokeDashoffset = String(s.len * (1 - prog));
+        }
+        if (t < DRAW_MS) requestAnimationFrame(tick);
+        else onDone();
+      }
+      requestAnimationFrame(tick);
+    }
+
+    function useWordmarkFallback() {
+      if (usedFallback) return;
+      usedFallback = true;
+      document.getElementById('videoStage').style.display = 'none';
+      reportReady();
+      var wordmark = document.getElementById('wordmark');
+      wordmark.classList.add('is-fallback');
+      if (reduced) {
+        var paths = wordmark.querySelectorAll('path');
+        for (var i = 0; i < paths.length; i++) paths[i].style.strokeDashoffset = '0';
+        document.getElementById('wordmark-dot').classList.add('visible');
+        reportDone();
+        return;
+      }
+      runWrite(function () {
+        document.getElementById('wordmark-dot').classList.add('visible');
+      });
+      setTimeout(reportDone, VIDEO_MS);
+    }
+
+    function applyReducedMotion() {
+      document.documentElement.classList.add('is-reduced-motion');
+      videoEl.pause();
+      reportReady();
+      if (isFinite(videoEl.duration) && videoEl.duration > 0) {
+        videoEl.currentTime = Math.max(0, videoEl.duration - 0.05);
+      }
+      reportDone();
+    }
+
+    videoEl.addEventListener('ended', reportDone);
+    videoEl.addEventListener('canplay', reportReady);
+    videoEl.addEventListener('playing', reportReady);
+    videoEl.addEventListener('error', useWordmarkFallback);
+    var lastSource = videoEl.querySelector('source:last-of-type');
+    if (lastSource) lastSource.addEventListener('error', useWordmarkFallback);
+
+    if (reduced) {
+      applyReducedMotion();
+    } else {
+      videoEl.muted = false;
+      videoEl.volume = 1;
+      videoEl.currentTime = 0;
+      videoEl.playbackRate = 1.0;
+      var playPromise = videoEl.play();
+      if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise.catch(useWordmarkFallback);
+      }
+    }
+
+    if (typeof reducedQuery.addEventListener === 'function') {
+      reducedQuery.addEventListener('change', function (event) {
+        reduced = event.matches;
+        if (event.matches) applyReducedMotion();
+      });
+    }
+  })();
+</script>
+</body>
+</html>

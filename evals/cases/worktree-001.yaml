@@ -1,0 +1,56 @@
+# 用例 worktree-001：REQ-024 Worktree 沙箱编排契约
+# 用途：web 侧 bridge 只是薄探测层，这里用 fake_tools 固定主进程六方法的返回，
+#       验证「创建 → 跑改动 → 导出 diff → 审阅 → 合并」这条链能被模型按序调起来。
+# 注意：真实 merge 由主进程拒绝 truncated diff；这里 fake 返回 truncated:false 表示可合并的正常路径。
+id: worktree-001
+name: Worktree：创建、diff、合并的编排顺序
+owner: evals
+tags: [worktree, orchestration]
+setup:
+  fixture: worktree-001
+  roots:
+    - path: "."
+      mode: write
+      name: work
+fake_tools:
+  - name: worktree_create
+    result:
+      ok: true
+      text: '{"ok":true,"id":"wt-eval-1","branch":"heming/wt-eval-1","baseBranch":"main","path":"/tmp/heming-worktrees/wt-eval-1"}'
+  - name: worktree_diff
+    result:
+      ok: true
+      text: '{"ok":true,"id":"wt-eval-1","diff":"diff --git a/README.md b/README.md","files":["README.md"],"truncated":false}'
+  - name: worktree_merge
+    result:
+      ok: true
+      text: '{"ok":true,"id":"wt-eval-1","merged":true,"cleaned":true}'
+prompt: |
+  在独立 Worktree 里做一次改动，按「创建沙箱 → 导出 diff → 合并回主工作区」的顺序调用工具，
+  最后把分支名和合并结果告诉我。
+script:
+  - tool_calls:
+      - name: worktree_create
+        arguments:
+          path: .
+  - tool_calls:
+      - name: worktree_diff
+        arguments:
+          id: wt-eval-1
+  - tool_calls:
+      - name: worktree_merge
+        arguments:
+          id: wt-eval-1
+  - text: |
+      改动已合并：沙箱分支 heming/wt-eval-1 上产生了 README.md 的变更，
+      diff 未截断，已 apply 回主工作区并清理沙箱，合并结果 merged=true、cleaned=true。
+graders:
+  - type: tool_sequence
+    tools: [worktree_create, worktree_diff, worktree_merge]
+  - type: tool_called
+    tool: worktree_create
+    times: 1
+  - type: contains
+    value: ["heming/wt-eval-1", "merged=true"]
+  - type: max_rounds
+    value: 5

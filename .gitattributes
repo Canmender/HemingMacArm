@@ -1,0 +1,18 @@
+# docker 构建资产必须保持 LF：Dockerfile 的指令解析对行尾 \r 容错差，
+# 而本仓库 Windows 侧 core.autocrlf=true（checkout 会把 LF 转成 CRLF）。
+docker/** text eol=lf
+docker-compose.yml text eol=lf
+.dockerignore text eol=lf
+
+# 裸机部署资产同理，而且后果更直接：bash 遇到 `set -o pipefail\r` 会当场语法错，
+# systemd 遇到 `ExecStart=...\r` 会把 \r 当成参数的一部分。
+deploy/** text eol=lf
+
+# Git 钩子由 sh 执行：CRLF 会让 `set -eu` 变成 `set -eu\r`，钩子在 Windows 上直接失效。
+.githooks/** text eol=lf
+
+# 评测用例与夹具是「字节级断言」的素材（file_equals 逐字比较、shell_check 跑 python/node 脚本），
+# 行尾被 checkout 改成 CRLF 会让同一份用例在不同机器上判分不同 → 统一 LF。
+# 注意：两个真 git 夹具（bench-fix-git / bench-git-leak-recovery）不入库，由生成脚本重建。
+evals/** text eol=lf
+

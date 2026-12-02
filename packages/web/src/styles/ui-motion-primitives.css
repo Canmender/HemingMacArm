@@ -1,0 +1,458 @@
+/* UPG-KNOW-MOTION-001：浮层菜单（更多操作 / 文件右键）共用的入场动画。
+ * 只动 opacity + transform，200ms --m-ease-enter；transform-origin 由调用方按锚点覆盖。 */
+.ui-menu-pop {
+  animation: ui-menu-pop var(--m-panel) var(--m-ease-enter) both;
+  transform-origin: top left;
+}
+.ui-menu-pop--right {
+  transform-origin: top right;
+}
+@keyframes ui-menu-pop {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* UPG-CHAT-MOTION-002 / 003：聊天页浮层、搜索条、回底浮条、右侧栏共用一套入场。
+ * 一个 keyframe + 三个「起手位移」变体：起手方向由 --enter-from 给，收尾一律归零。
+ * 只动 opacity / transform（合成层，不触发重排）；reduced-motion 下在文件末尾统一瞬时可见。 */
+.ui-enter-pop {
+  animation: ui-enter-pop var(--m-panel) var(--m-ease-enter) both;
+}
+@keyframes ui-enter-pop {
+  from {
+    opacity: 0;
+    transform: var(--enter-from, translateY(6px));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+/* 向上弹出的浮层（输入区上方）：从下方 6px 处微微放大着推上来。 */
+.ui-pop-enter {
+  --enter-from: translateY(6px) scale(0.98);
+}
+/* 从上方降下的条（搜索栏 / 命中列表）：从 -4px 处落位。 */
+.ui-drop-enter {
+  --enter-from: translateY(-4px);
+}
+/* 从右侧滑入的侧栏（ProgressPanel）：横向 12px，比纵向位移更贴「抽屉」语义。 */
+.ui-slide-enter {
+  --enter-from: translateX(12px);
+}
+/* UPG-PLG-MOTION-002：抽屉从右侧推入 16px、弹窗面板轻微放大落位、蒙版只淡入不位移。 */
+.ui-drawer-enter {
+  --enter-from: translateX(16px);
+}
+.ui-dialog-enter {
+  --enter-from: scale(0.985);
+}
+.ui-scrim-enter {
+  --enter-from: none;
+}
+/* UPG-CHAT-MOTION-013：灯箱整屏蒙版从 0.97 倍放大到原尺寸——比位移更像「推近看原图」，
+ * 且只有 transform + opacity，不触发布局。 */
+.ui-lightbox-enter {
+  --enter-from: scale(0.97);
+}
+
+/* UPG-CHAT-MOTION-013：缩略图悬停时缓慢推近（1.03 倍）。
+ * 只动 transform，容器 overflow: hidden 把放大后的边缘裁掉，所以不会挤动相邻内容；
+ * 只在精确指针设备上生效，触屏没有 hover 语义。600ms 进 / 400ms 出，
+ * 减少动效偏好下完全静止。 */
+.ui-thumb {
+  overflow: hidden;
+}
+.ui-thumb > img {
+  transition: transform 400ms var(--m-ease);
+}
+@media (hover: hover) and (pointer: fine) {
+  .ui-thumb:hover > img {
+    transform: scale(1.03);
+    transition-duration: 600ms;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ui-thumb > img {
+    transition: none !important;
+  }
+  .ui-thumb:hover > img {
+    transform: none !important;
+  }
+}
+
+/* UPG-CHAT-MOTION-003：「新消息」这类浮条需要抬手反馈——与 .ui-btn 同一套节拍，
+ * hover -1px / 按下 +1px 并收一点，只在精确指针设备上抬，触屏不会点一下跳一下。 */
+.ui-lift {
+  transition: transform var(--m-out) var(--m-ease);
+}
+@media (hover: hover) and (pointer: fine) {
+  .ui-lift:hover {
+    transform: translateY(-1px);
+    transition-duration: var(--m-in);
+  }
+}
+.ui-lift:active {
+  transform: translateY(1px) scale(0.985);
+  transition-duration: var(--m-press);
+}
+
+/* UPG-KNOW-MOTION-007：外链下划线由 currentColor 渐变画出，hover 时才显色，
+ * 199ms in / 120ms out，只动 background-size 与颜色。 */
+.ui-link-underline {
+  background-image: linear-gradient(currentColor, currentColor);
+  background-position: 0 100%;
+  background-repeat: no-repeat;
+  background-size: 0% 1px;
+  transition: background-size var(--m-in) var(--m-ease), color var(--m-out) var(--m-ease);
+}
+@media (hover: hover) and (pointer: fine) {
+  .ui-link-underline:hover {
+    background-size: 100% 1px;
+    color: color-mix(in oklab, var(--info) 80%, var(--ink));
+  }
+  /* 画布节点描边：hover 从 --line-strong 加深到 --ink，只过渡颜色与描边宽度。 */
+  .ui-canvas-node rect {
+    transition: stroke var(--m-in) var(--m-ease), stroke-width var(--m-in) var(--m-ease);
+  }
+  .ui-canvas-node[data-selected="false"]:hover rect:not([stroke-dasharray]):not(.ui-canvas-focus-halo) {
+    stroke: var(--ink);
+  }
+}
+
+/* UPG-KNOW-DESIGN-007：SVG <g> 用不了 outline，键盘焦点改用外扩矩形光环。
+ * 默认 opacity:0（不占视觉），只有 :focus-visible 时出现；焦点环秒出（不参与过渡）。 */
+.ui-canvas-focus-halo {
+  opacity: 0;
+  pointer-events: none;
+}
+.ui-canvas-node:focus-visible .ui-canvas-focus-halo {
+  opacity: 1;
+}
+
+/* UPG-MODEL-MOTION-002：1.8s 斜向微光（只动 background-position，不触发布局）。 */
+@keyframes ui-skeleton-shimmer {
+  0% { background-position: 150% 0; }
+  100% { background-position: -50% 0; }
+}
+
+
+/*
+ * ══════════════════════════════════════════════════════════════════════
+ * 暗色主题的语义覆盖（d.67 T3 · d.141 收尾）
+ * ══════════════════════════════════════════════════════════════════════
+ *
+ * 这里历史上是一层「按类名覆盖字面量颜色」的迁移桥接：`bg-[#fafafa]` 这类还没
+ * 换成 token 的类名，在暗色下用「暗色选择器 + 字面量类名」逐条兜底。
+ * d.141 复核：`packages/web/src` 的字面量颜色工具类已清零（只剩测试与 changelog
+ * 文本里的历史记录），桥接规则全部删除——它们匹配不到任何元素，留着只会让
+ * 后来人以为「暗色靠补丁」。回归守卫见 `src/lib/designScale.test.ts`。
+ *
+ * 保留的是「token 表达不了、必须按元素/状态覆盖」的少数规则：自绘背景的基元、
+ * 骨架屏、阴影加深、滚动条、原生表单控件配色。
+ * 为什么不写进 @layer：未分层样式优先级高于任何 layer，才能盖过 utilities。
+ */
+/* 插件/Markdown 注入的 HTML 可能带 `bg-white`（我们自己的组件已不用）；
+   留一条兜底，暗色下不至于出现白块。 */
+[data-theme="dark"] .bg-white {
+  background-color: var(--surface);
+}
+
+/* 滚动条：滑块颜色已由 --scrollbar-thumb 在两套 :root 里分别给出，无需再按主题覆盖。 */
+
+/* 骨架屏：浅灰底在暗色下会「发白」，换成层级灰 */
+[data-theme="dark"] .ui-skeleton {
+  background-color: var(--subtle-3);
+}
+
+/* 阴影：暗底上原来的 7% 黑阴影几乎不可见，加深一档保留层次 */
+[data-theme="dark"] .shadow-card {
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5);
+}
+[data-theme="dark"] .shadow-float {
+  box-shadow: 3px 3px 0 rgba(0, 0, 0, 0.45);
+}
+/* 卡片基元（.ui-card）自绘背景：不经过 .bg-white 类名，所以上面的按类名覆盖匹配不到。
+   d.140 R2 起卡片无投影（只留描边），暗色也不再补阴影。 */
+[data-theme="dark"] .ui-card {
+  background-color: var(--surface);
+}
+
+/* 原生表单控件在暗色下跟随系统控件配色（Chromium 默认仍是浅色） */
+[data-theme="dark"] input,
+[data-theme="dark"] select,
+[data-theme="dark"] textarea {
+  color-scheme: dark;
+}
+
+/* ── 模型页 / 实时链路的动效（d.104）─────────────────────────────────
+ * 参考 magpie 的路由页：连线用 0.7s 循环的虚线流动表示「正在传输」，节点行 hover
+ * 200ms 抬起，卡片入场 300ms ease-out；全部尊重 prefers-reduced-motion。
+ * 只动 transform / opacity / stroke 等合成层友好的属性，不动布局。
+ */
+@keyframes rta-flow {
+  to {
+    stroke-dashoffset: -22;
+  }
+}
+.rta-flow {
+  animation: rta-flow var(--motion-loop-fast) linear infinite;
+}
+@keyframes rta-live {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+.rta-live-dot {
+  /* UPG-MODEL-MOTION-001：呼吸节拍收到 --m-cycle 3.2s（2.4s–3.2s 区间）。 */
+  animation: rta-live var(--m-cycle) var(--ease-out-soft) infinite;
+}
+/* 与 .plugin-rise 共用 ui-enter 关键帧；不再保留第三份入场动画定义。 */
+.rta-enter {
+  animation: ui-enter var(--transition-duration-slow) var(--ease-out-soft) both;
+}
+/* Editorial Ink 2.5（UPG-MODEL-MOTION-004）：内联编辑器/提示条用 200ms
+   入场（--m-panel），只动 opacity/transform，不再借用 300ms 的整树 rta-enter。 */
+.ui-panel-enter {
+  animation: ui-panel-enter var(--m-panel) var(--m-ease) both;
+}
+@keyframes ui-panel-enter {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+/* FLIP 页签指示条：页签栏里只有一条下划线，在选中项间滑动（240ms --m-ease-io）。
+   位置/宽度由 PageTabs 量得后写入 --tab-x / --tab-w，动画只碰 transform。 */
+.m-tab-ind {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 2px;
+  width: 1px;
+  background-color: var(--ink);
+  pointer-events: none;
+  transform-origin: left center;
+  transform: translateX(var(--tab-x, 0px)) scaleX(var(--tab-w, 0));
+  transition: transform var(--m-slide) var(--m-ease-io);
+}
+/* 分段控件里的滑块变体（UPG-CHAT-MOTION-012）：药丸形状、贴着组内边距，
+   垫在选中项底下。选中项自己的底色与阴影要关掉，否则滑块被盖住看不出在动。 */
+.m-tab-ind--pill {
+  top: 4px;
+  bottom: 4px;
+  height: auto;
+  border-radius: 999px;
+  background-color: var(--surface);
+  box-shadow: var(--shadow-raised);
+}
+.ui-segment-group[data-indicator="pill"] .ui-segment {
+  position: relative;
+  z-index: 1;
+}
+.ui-segment-group[data-indicator="pill"] .ui-segment[aria-selected="true"],
+.ui-segment-group[data-indicator="pill"] .ui-segment[aria-pressed="true"] {
+  background-color: transparent;
+  box-shadow: none;
+}
+/* 命中区基元（d.140 R4，d.142 重写）：视觉尺寸不动，只把可点区撑到 ≥32px。
+ *
+ * 旧版用 `inset: -7px -6px` 固定外扩，14×14 的图标按钮只到 26×28，仍不达标；
+ * 新版按「至少 32px、至少铺满自身」取 max，任意小控件套上都够。
+ *
+ * 用法：给 24–28px 的小图标按钮 / 小于 32px 高的文字按钮加 `.ui-hit`。
+ * 不加的场合：整行可点的列表行、相邻间距 <8px 的控件组（伪元素会互相吃掉点击）。
+ * 注意父级不要 `overflow: hidden`，否则超出部分会被裁掉。 */
+.ui-hit {
+  position: relative;
+}
+.ui-hit::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: max(100%, 2rem);
+  height: max(100%, 2rem);
+  transform: translate(-50%, -50%);
+}
+
+/*
+ * ── 简约 · 大气 · 有层次 ────────────────────────────────────────────────
+ * 层次靠「字号差 + 留白 + 字重」建立，不靠装饰线或色块：
+ *   · .ui-stat-label：统计卡的等宽栏目名，铜色是整屏唯一点睛；
+ *   · .ui-counter：数字入场落位一次（taste 抽到的 counter-roll），reduced-motion 关闭。
+ * .ui-eyebrow / .ui-rule-panel / .ui-eyebrow-inverse 为早期实验的兼容类，现已不再使用。
+ */
+/* UPG-CORE-DESIGN-002：去掉 tracked ALL-CAPS 与 0.08em 字距，
+   改用 13px 绝对下限 + sentence case + 0.01em（taste-skill §2.4）。 */
+.ui-eyebrow,
+.ui-stat-label {
+  font-family: var(--heming-font-mono);
+  font-size: var(--text-ui-sm);
+  line-height: 1.5;
+  letter-spacing: 0.01em;
+  text-transform: none;
+  color: var(--muted);
+  font-weight: 500;
+}
+/* 数字上方的栏目名保留一点铜：整屏唯一的强调色，克制地点一下即可。 */
+.ui-stat-label {
+  color: var(--editorial-rule);
+}
+.ui-eyebrow-inverse {
+  color: var(--editorial-on-ink);
+}
+
+/* 面板退成「无框、只留极淡暖底」：去掉原来的 3px 竖线与描边，
+   需要时由内容自身的字号/间距建立层次。 */
+.ui-rule-panel {
+  position: relative;
+  background-color: transparent;
+  border: 0;
+  border-radius: 0;
+}
+.ui-rule-panel::before {
+  content: none;
+}
+
+/* ── REQ-026：暖纸朱砂编辑部美学 ──────────────────────────────────────
+ * 朱砂只做点睛（登录印章、关于页、字标旁），不铺大色块；铜色只做发丝细线。
+ * 颜色一律引用 token，暗色靠 --seal 的亮化变体保持对比度。
+ */
+.ui-seal-stamp {
+  display: inline-flex;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--seal);
+  border-radius: 2px;
+  color: var(--seal);
+  font-family: var(--font-display);
+  font-size: var(--text-ui-md);
+  line-height: 1;
+}
+.ui-editorial-rule {
+  height: 1px;
+  background-color: var(--editorial-rule);
+}
+/* 数字落位：只做一次，transform + opacity 收住，像里程表拨到位；不改布局、不触发滤镜重绘。 */
+.ui-counter {
+  display: inline-block;
+  animation: ui-counter-roll var(--transition-duration-slow) var(--ease-out-soft) both;
+}
+@keyframes ui-counter-roll {
+  from {
+    opacity: 0;
+    transform: translateY(0.4em);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* 说明（d.124）：原来的 `.rta-hit`（列表行 hover 抬升 + 裸阴影）与 `.rta-segment`
+ * 已删除——行不必抬升，卡片抬升走 `.ui-card-interactive`，分段控件走 `.ui-segment`，
+ * 阴影统一由 token 提供（暗色也有对应值）。保留上面三条纯动效类。 */
+/* 全站 reduced-motion 兜底：所有入场、循环、骨架与 animate-pulse 一律静止；
+ * hover 只保留颜色/边框变化，不做位移——避免「关了动画还会跳一下」。 */
+@media (prefers-reduced-motion: reduce) {
+  .ui-counter,
+  .rta-flow,
+  .rta-live-dot,
+  .rta-enter,
+  .plugin-rise,
+  .plugin-dialog-pop,
+  .ui-menu-pop,
+  .ui-enter-pop,
+  .ui-live-dot,
+  .ui-skeleton,
+  .animate-pulse {
+    animation: none !important;
+  }
+  /* 外链下划线在减少动效下直接常显（不做绘制动画）。 */
+  .ui-link-underline {
+    background-size: 100% 1px;
+    transition: none;
+  }
+  /* UPG-MODEL-BUTTON-005：文字链接的 1px 下划线绘制在减少动效下不做动画，直接常显。 */
+  .ui-link {
+    background-size: 100% 1px;
+    transition: none !important;
+  }
+  .ui-card-interactive,
+  .plugin-card,
+  .ui-segment,
+  .ui-disclosure-chevron,
+  .ui-pause,
+  .m-tab-ind,
+  .ui-lift,
+  .ui-panel-enter {
+    transition: none !important;
+  }
+  /* 面板入场在减少动效下退化为瞬时可见（不位移、不淡入）。 */
+  .ui-panel-enter {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+  /* 折叠内容入场在减少动效下：transform 直接归位，opacity 仍做 120ms 淡入。 */
+  .ui-disclosure[open] > :not(summary) {
+    animation: ui-disclosure-fade var(--m-close) linear both !important;
+  }
+  @keyframes ui-disclosure-fade {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+  .ui-card-interactive:hover,
+  .ui-card-interactive:active,
+  .plugin-card:hover,
+  .ui-lift:hover,
+  .ui-lift:active {
+    transform: none !important;
+  }
+  /* Editorial Ink 2.5：按钮的抬起/按压 transform 也要在减少动效下完全关闭。 */
+  .ui-btn,
+  .ui-btn:hover:not(:disabled),
+  .ui-btn:active:not(:disabled) {
+    transition: none !important;
+    transform: none !important;
+  }
+  /* chip 状态点呼吸 / 旋转指示器在减少动效下静止。 */
+  .ui-chip--live::before,
+  .ui-spin,
+  .ui-pipe__ico svg {
+    animation: none !important;
+  }
+  /* 流式光标在减少动效下常亮（不做呼吸）。 */
+  .ui-caret,
+  .markdown-body.is-streaming > :last-child::after {
+    animation: none !important;
+    opacity: 1 !important;
+  }
+  /* 代码块高亮换色在减少动效下直接呈现，不做淡入。 */
+  .ui-code-fade {
+    animation: none !important;
+  }
+  .ui-spin {
+    border-top-color: currentColor;
+  }
+  /* 异步按钮在减少动效下不玩淡出覆盖：标签保持可见，spinner 仍作静态提示。 */
+  .ui-btn.is-wait > .ui-btn-label,
+  .ui-btn.is-done > .ui-btn-label {
+    opacity: 1;
+  }
+  .ui-pipe__ico svg {
+    display: none;
+  }
+}

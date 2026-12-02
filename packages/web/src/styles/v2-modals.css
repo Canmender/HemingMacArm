@@ -1,0 +1,685 @@
+@import "./v2-tokens.css";
+
+/*
+ * 和鸣 2.0 四个模态浮窗的纸卡外壳与内容件。
+ *
+ * 约定：类名一律 `vm-` 前缀；颜色只用 `--v2-*` token（深浅色跟随
+ * [data-theme="dark"]，不在组件里写死）；字号只走 `--v2-text-*` 五档
+ * （display 20 / title 15 / body 13 / small 12 / micro 11），不再散写字面量；
+ * 没有底部工具坞、没有左下提示条，反馈一律是浮窗里的一行内联提示。
+ */
+
+.vm-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 6vh 20px 24px;
+  overflow: auto;
+  background: rgba(20, 19, 17, 0.28);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.vm-modal {
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 760px);
+  max-height: 78vh;
+  overflow: hidden;
+  color: var(--v2-ink);
+  background: var(--v2-surface);
+  border: 1px solid var(--v2-line);
+  border-radius: 14px;
+  box-shadow: var(--v2-panel-shadow);
+  font-family: var(--v2-font-sans);
+  font-size: var(--v2-text-body);
+  line-height: 1.65;
+  animation: vm-modal-in 160ms var(--v2-ease) both;
+}
+
+/*
+ * 1.x 设置卡（ThemeModeCard / IslandSettingsCard）复用进浮窗时的颜色桥接。
+ *
+ * 那两张卡读的是 1.x 语义变量：亮色下 `--surface` 是纯白 #ffffff、`--subtle-2`
+ * 是 oklch 近白，原样搬进纸色浮窗会顶出若干纯白（审计 bannedColors 硬失败）。
+ * 这里只在 `.vm-modal` 作用域内把 1.x 变量改绑到 v2 纸色，浮窗外（大浮层里
+ * 复用的 1.x 页面）不受影响。
+ */
+.vm-modal {
+  --surface: var(--v2-surface);
+  --panel: var(--v2-surface);
+  --subtle: var(--v2-node-head);
+  --subtle-2: var(--v2-node-head);
+  --subtle-3: var(--v2-ground);
+  --subtle-4: var(--v2-ground);
+  --ink: var(--v2-ink);
+  --ink-soft: var(--v2-ink-soft);
+  --muted: var(--v2-muted);
+  --line: var(--v2-line);
+  --line-soft: var(--v2-line);
+  --line-strong: var(--v2-line-strong);
+}
+
+/*
+ * `.ui-card` 在 1.x 里自绘白底 + 顶部内高光；浮窗里压成一张纸。
+ * 选择器带 `.vm-overlay` 是为了压过 `[data-theme="dark"] .ui-card` 的同权重覆盖。
+ */
+.vm-overlay .vm-modal .ui-card {
+  background-color: var(--v2-surface);
+  border-color: var(--v2-line);
+  box-shadow: none;
+}
+
+/*
+ * `.bg-ink`（1.x 开关选中态）的白字来自 `--heming-on-accent`，不跟 `--ink` 走；
+ * 浮窗里把字色改成纸色——墨底纸扣，选中态仍然读得出来。
+ */
+.vm-modal .bg-ink {
+  color: var(--v2-surface);
+}
+
+/* 1.x 语义字号在浮窗内并进 v2 五档，避免复用卡片把整表多带出 14px 一档。 */
+.vm-modal .ui-body-sm,
+.vm-modal .text-ui-md {
+  font-size: var(--v2-text-body);
+}
+
+.vm-modal--narrow {
+  width: min(100%, 640px);
+}
+
+.vm-modal--wide {
+  width: min(100%, 880px);
+}
+
+@keyframes vm-modal-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vm-modal {
+    animation: none;
+  }
+}
+
+.vm-modal__head {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 20px 24px 14px;
+  border-bottom: 1px solid var(--v2-line);
+}
+
+.vm-modal__heading {
+  min-width: 0;
+  flex: 1;
+}
+
+/* 11px micro 只给 ≤12 字的短语（设置 / 团队 / 模型 / 开放平台），不再承担正文。 */
+.vm-modal__eyebrow {
+  margin-bottom: 2px;
+  color: var(--v2-muted);
+  font-family: var(--v2-font-mono);
+  font-size: var(--v2-text-micro);
+  letter-spacing: 0.12em;
+}
+
+.vm-modal__title {
+  margin: 0;
+  color: var(--v2-ink);
+  font-family: var(--v2-font-display);
+  font-size: var(--v2-text-display);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1.35;
+}
+
+.vm-modal__subtitle {
+  max-width: 62ch;
+  margin: 6px 0 0;
+  color: var(--v2-ink-soft);
+  font-size: var(--v2-text-body);
+  line-height: 1.7;
+}
+
+.vm-modal__close {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  color: var(--v2-ink-soft);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  cursor: pointer;
+  transition:
+    color 120ms var(--v2-ease),
+    background-color 120ms var(--v2-ease);
+}
+
+.vm-modal__close:hover {
+  color: var(--v2-ink);
+  background: var(--v2-node-head);
+}
+
+.vm-modal__close:focus-visible,
+.vm-btn:focus-visible,
+.vm-input:focus-visible,
+.vm-select:focus-visible,
+.vm-textarea:focus-visible,
+.vm-check input:focus-visible,
+.vm-team-row:focus-visible {
+  outline: 2px solid var(--v2-cinnabar);
+  outline-offset: 2px;
+}
+
+.vm-modal__body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 22px;
+  padding: 18px 24px 24px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.vm-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.vm-section__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.vm-section__title {
+  margin: 0;
+  color: var(--v2-ink);
+  font-family: var(--v2-font-display);
+  font-size: var(--v2-text-title);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.vm-section__hint {
+  color: var(--v2-muted);
+  font-size: var(--v2-text-small);
+}
+
+.vm-card {
+  padding: 12px 14px;
+  background: var(--v2-node-head);
+  border: 1px solid var(--v2-line);
+  border-radius: 10px;
+}
+
+.vm-card--flat {
+  background: var(--v2-ground);
+}
+
+.vm-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.vm-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--v2-line);
+}
+
+.vm-row:last-child {
+  border-bottom: none;
+}
+
+.vm-row__main {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.vm-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--v2-ink);
+  font-size: var(--v2-text-body);
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.vm-meta {
+  color: var(--v2-muted);
+  font-size: var(--v2-text-small);
+  line-height: 1.55;
+  word-break: break-word;
+}
+
+.vm-dot {
+  display: inline-block;
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  background: var(--v2-muted);
+  border-radius: 50%;
+}
+
+.vm-dot--online {
+  background: var(--v2-sage);
+}
+
+/* 11px micro 只用于 ≤12 字的徽标（当前 / 收到 / 已递出 / 已吊销）。 */
+.vm-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  color: var(--v2-cinnabar);
+  background: var(--v2-cinnabar-bg);
+  border: 1px solid var(--v2-cinnabar-border);
+  border-radius: 999px;
+  font-family: var(--v2-font-mono);
+  font-size: var(--v2-text-micro);
+  line-height: 1.6;
+}
+
+.vm-badge--quiet {
+  color: var(--v2-muted);
+  background: transparent;
+  border-color: var(--v2-line);
+}
+
+.vm-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 34px;
+  padding: 0 13px;
+  color: var(--v2-ink);
+  background: var(--v2-surface);
+  border: 1px solid var(--v2-line-strong);
+  border-radius: 8px;
+  font-family: var(--v2-font-sans);
+  font-size: var(--v2-text-body);
+  line-height: 1.2;
+  cursor: pointer;
+  transition:
+    background-color 120ms var(--v2-ease),
+    border-color 120ms var(--v2-ease);
+}
+
+.vm-btn:hover:not(:disabled) {
+  background: var(--v2-node-head);
+}
+
+.vm-btn:disabled {
+  color: var(--v2-muted);
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+/* 主操作落成实心朱砂 + 宣纸字：纸字压在朱砂上 5.5:1，
+   比「浅朱砂底 + 朱砂字」稳过 AA（后者在纸面混色后只有 4.45:1）。 */
+.vm-btn--primary {
+  color: var(--v2-surface);
+  background: var(--v2-cinnabar);
+  border-color: var(--v2-cinnabar);
+}
+
+.vm-btn--primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--v2-cinnabar) 86%, var(--v2-ink));
+  border-color: color-mix(in srgb, var(--v2-cinnabar) 86%, var(--v2-ink));
+}
+
+.vm-btn--danger {
+  color: var(--v2-cinnabar);
+  background: transparent;
+  border-color: var(--v2-cinnabar-border);
+}
+
+.vm-btn--ghost {
+  background: transparent;
+  border-color: transparent;
+}
+
+/* 32px 恰好压线达标（audit 判 <32），不再叠加 ::after 命中区。 */
+.vm-btn--small {
+  min-height: 32px;
+  padding: 0 10px;
+  font-size: var(--v2-text-small);
+}
+
+.vm-inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.vm-field {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--v2-ink-soft);
+  font-size: var(--v2-text-small);
+}
+
+.vm-input,
+.vm-select,
+.vm-textarea {
+  width: 100%;
+  min-height: 36px;
+  padding: 7px 10px;
+  color: var(--v2-ink);
+  background: var(--v2-ground);
+  border: 1px solid var(--v2-line-strong);
+  border-radius: 8px;
+  font-family: var(--v2-font-sans);
+  font-size: var(--v2-text-body);
+  line-height: 1.5;
+}
+
+.vm-input::placeholder,
+.vm-textarea::placeholder {
+  color: var(--v2-muted);
+}
+
+.vm-textarea {
+  min-height: 64px;
+  resize: vertical;
+}
+
+.vm-select {
+  cursor: pointer;
+}
+
+.vm-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.vm-api-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.vm-hint {
+  margin: -4px 0 0;
+  color: var(--v2-muted);
+  font-size: var(--v2-text-body);
+  line-height: 1.5;
+}
+
+.vm-error {
+  margin: 8px 0 0;
+  color: var(--v2-cinnabar);
+  font-size: var(--v2-text-small);
+  line-height: 1.5;
+}
+
+.vm-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 10px;
+}
+
+.vm-notice {
+  padding: 7px 10px;
+  color: var(--v2-ink-soft);
+  background: var(--v2-ground);
+  border: 1px solid var(--v2-line);
+  border-radius: 8px;
+  font-size: var(--v2-text-body);
+  line-height: 1.6;
+}
+
+.vm-notice--ok {
+  color: var(--v2-sage);
+  background: var(--v2-sage-bg);
+  border-color: var(--v2-sage);
+}
+
+.vm-notice--error {
+  color: var(--v2-cinnabar);
+  background: var(--v2-cinnabar-bg);
+  border-color: var(--v2-cinnabar-border);
+}
+
+.vm-empty {
+  padding: 10px 0;
+  color: var(--v2-muted);
+  font-size: var(--v2-text-body);
+}
+
+.vm-code {
+  display: block;
+  margin: 0;
+  padding: 10px 12px;
+  overflow: auto;
+  color: var(--v2-ink);
+  background: var(--v2-ground);
+  border: 1px solid var(--v2-line);
+  border-radius: 8px;
+  font-family: var(--v2-font-mono);
+  font-size: var(--v2-text-small);
+  line-height: 1.7;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.vm-code-inline {
+  padding: 0 4px;
+  color: var(--v2-ink-soft);
+  background: var(--v2-ground);
+  border: 1px solid var(--v2-line);
+  border-radius: 4px;
+  font-family: var(--v2-font-mono);
+  font-size: var(--v2-text-small);
+}
+
+.vm-inline--between {
+  justify-content: space-between;
+}
+
+.vm-section__head--spaced {
+  margin-top: 12px;
+}
+
+.vm-token-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--v2-ground);
+  border: 1px dashed var(--v2-cinnabar-border);
+  border-radius: 8px;
+}
+
+.vm-token-box code {
+  min-width: 0;
+  flex: 1;
+  color: var(--v2-ink);
+  font-family: var(--v2-font-mono);
+  font-size: var(--v2-text-small);
+  line-height: 1.6;
+  word-break: break-all;
+}
+
+.vm-scopes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+}
+
+/* label 不是审计口径里的可点元素；勾选框本体 15px 由浏览器原生命中区兜底。 */
+.vm-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  color: var(--v2-ink-soft);
+  font-size: var(--v2-text-body);
+}
+
+.vm-check input {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--v2-cinnabar);
+}
+
+.vm-team-row {
+  display: flex;
+  width: 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  color: var(--v2-ink);
+  text-align: left;
+  background: var(--v2-ground);
+  border: 1px solid var(--v2-line);
+  border-radius: 10px;
+  font-family: var(--v2-font-sans);
+  font-size: var(--v2-text-body);
+  cursor: pointer;
+}
+
+.vm-team-row:hover {
+  border-color: var(--v2-line-strong);
+}
+
+.vm-team-row[aria-current="true"] {
+  background: var(--v2-cinnabar-bg);
+  border-color: var(--v2-cinnabar-border);
+}
+
+.vm-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 10px;
+}
+
+.vm-summary__item {
+  padding: 10px 12px;
+  background: var(--v2-ground);
+  border: 1px solid var(--v2-line);
+  border-radius: 10px;
+}
+
+/* 11px micro 只放 ≤12 字的栏目名（来源 / 订阅账号 / 可用模型 / 接入组件）。 */
+.vm-summary__label {
+  color: var(--v2-muted);
+  font-size: var(--v2-text-micro);
+  letter-spacing: 0.04em;
+}
+
+.vm-summary__value {
+  margin-top: 2px;
+  color: var(--v2-ink);
+  font-family: var(--v2-font-display);
+  font-size: var(--v2-text-display);
+  line-height: 1.4;
+}
+
+.vm-summary__value--text {
+  font-family: var(--v2-font-sans);
+  font-size: var(--v2-text-title);
+  font-weight: 600;
+}
+
+.vm-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.vm-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (max-width: 720px) {
+  .vm-overlay {
+    padding: 10px;
+  }
+
+  .vm-modal__head,
+  .vm-modal__body {
+    padding-right: 16px;
+    padding-left: 16px;
+  }
+}
+
+.vm-field--grow {
+  flex: 1;
+}
+
+.vm-meta--flush {
+  margin: 0;
+}
+
+
+/* 团队成员与角色：所有者内联调整管理者，不另开弹窗。 */
+.vm-team-members {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.vm-team-members .vm-row {
+  padding: 9px 0;
+}
+
+.vm-role-field {
+  flex: none;
+}
+
+.vm-role-select {
+  width: 104px;
+  min-height: 30px;
+  padding: 4px 26px 4px 9px;
+  border-radius: 8px;
+  font-size: var(--v2-text-small);
+  cursor: pointer;
+}
+
+.vm-role-select:disabled {
+  cursor: progress;
+  opacity: 0.65;
+}

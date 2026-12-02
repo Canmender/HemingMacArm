@@ -1,0 +1,533 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>和鸣 · 随手问</title>
+  <script>
+    /* 主题由主进程决定：main.js 打开本页时带 ?theme=light|dark（跟随应用主题记忆，
+       而不是只看系统偏好）。没有参数时保持 @media 的跟随系统行为。 */
+    (function () {
+      try {
+        var theme = new URLSearchParams(location.search).get("theme");
+        if (theme === "light" || theme === "dark") {
+          document.documentElement.setAttribute("data-theme", theme);
+        }
+      } catch (error) {
+        // file:// 下取不到参数时退化为跟随系统，不影响检索
+      }
+    })();
+  </script>
+  <style>
+    /* 品牌字体（UPG-DESK-DESIGN-001）：与主 Web 同源的三份 woff2 随 assets/fonts 打包，
+       quick-ask.html 与主窗共用同一套字形，不再回退到系统默认字栈。 */
+    @font-face {
+      font-family: "Instrument Sans";
+      src: url("assets/fonts/instrument-sans-latin.woff2") format("woff2");
+      font-weight: 400 700;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: "DM Mono";
+      src: url("assets/fonts/dm-mono-400-latin.woff2") format("woff2");
+      font-weight: 400;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: "DM Mono";
+      src: url("assets/fonts/dm-mono-500-latin.woff2") format("woff2");
+      font-weight: 500;
+      font-style: normal;
+      font-display: swap;
+    }
+    :root {
+      color-scheme: light dark;
+      /* Editorial Ink 2.5 令牌：桌面原生页要求自包含，无法 import 主 Web 的 TS/CSS 模块，
+         这里内联同一套值（亮/暗各一份），改令牌时两处要一起改。 */
+      --bg: #efede7;
+      --panel: #fbfaf7;
+      --surface: #ffffff;
+      --subtle-2: #f4f2ec;
+      --subtle-3: #eae7df;
+      --ink: #1a1a1a;
+      --text: #1a1a1a;
+      --muted: #57544e;
+      --line: color-mix(in oklab, #1a1a1a 11%, transparent);
+      --line-strong: color-mix(in oklab, #1a1a1a 22%, transparent);
+      --seal: #a63d2e;
+      --action: #a63d2e;
+      --action-on: #ffffff;
+      --danger: #b3261e;
+      --m-in: 150ms;
+      --m-out: 120ms;
+      --m-press: 90ms;
+      --m-ease: cubic-bezier(.2, .8, .2, 1);
+      --m-ease-enter: cubic-bezier(.22, 1, .36, 1);
+      --font-display: "Instrument Sans", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+      --font-mono: "DM Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+    }
+    /* 显式主题（main.js 通过 ?theme= 传入）：与下面「跟随系统」同一套暗色值，
+       覆盖「用户把 Heming 切到深色但系统是浅色」的场景（UPG-DESK-DESIGN-001）。 */
+    html[data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #111214;
+      --panel: #16171a;
+      --surface: #1a1c20;
+      --subtle-2: #1e2126;
+      --subtle-3: #23262c;
+      --ink: #f2f4f7;
+      --text: #f2f4f7;
+      --muted: #9ea4b0;
+      --line: color-mix(in oklab, #f2f4f7 11%, transparent);
+      --line-strong: color-mix(in oklab, #f2f4f7 24%, transparent);
+      --seal: #e0785f;
+      --action: #e0785f;
+      --action-on: #111214;
+      --danger: #f2776b;
+    }
+    html[data-theme="light"] { color-scheme: light; }
+    @media (prefers-color-scheme: dark) {
+      html:not([data-theme]) {
+        color-scheme: dark;
+        --bg: #111214;
+        --panel: #16171a;
+        --surface: #1a1c20;
+        --subtle-2: #1e2126;
+        --subtle-3: #23262c;
+        --ink: #f2f4f7;
+        --text: #f2f4f7;
+        --muted: #9ea4b0;
+        --line: color-mix(in oklab, #f2f4f7 11%, transparent);
+        --line-strong: color-mix(in oklab, #f2f4f7 24%, transparent);
+        --seal: #e0785f;
+        --action: #e0785f;
+        --action-on: #111214;
+        --danger: #f2776b;
+      }
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font: 14px/1.6 var(--font-display);
+      overflow: hidden;
+    }
+    :focus-visible { outline: 2px solid var(--action); outline-offset: 2px; transition-duration: 0s; }
+
+    header {
+      -webkit-app-region: drag;
+      display: flex; align-items: center; gap: 8px;
+      height: 40px; padding: 0 10px 0 14px;
+      border-bottom: 1px solid var(--line);
+      background: var(--panel);
+    }
+    /* 品牌标记：20px 朱砂描边方印里的「问」，取代原来那颗蓝色小圆点。 */
+    .qa-seal {
+      display: inline-flex; align-items: center; justify-content: center;
+      width: 20px; height: 20px; flex: none;
+      border: 1px solid var(--seal); border-radius: 2px;
+      color: var(--seal); font-family: var(--font-display); font-size: 13px; font-weight: 500; line-height: 1;
+      user-select: none;
+    }
+    header .title { font-size: 13px; font-weight: 500; letter-spacing: .01em; }
+    .qa-hint {
+      display: flex; align-items: center; gap: 4px;
+      margin-left: auto; color: var(--muted); font-size: 13px;
+    }
+    .qa-kbd {
+      display: inline-flex; align-items: center; justify-content: center;
+      min-width: 22px; height: 22px; padding: 0 6px;
+      border: 1px solid var(--line); border-radius: 5px;
+      box-shadow: inset 0 -1px 0 var(--line-strong);
+      background: var(--surface); color: var(--text);
+      font-family: var(--font-mono); font-size: 13px; line-height: 1;
+    }
+    /* UPG-DESK-BUTTON-001：关闭键 32×32 视觉，::after 撑到 44×44 命中区；
+       图标是 16px / 1.5px 的矢量「×」，不再用 16px 字号字形。 */
+    header button {
+      -webkit-app-region: no-drag;
+      position: relative;
+      display: inline-flex; align-items: center; justify-content: center;
+      border: 0; background: transparent; color: var(--muted);
+      width: 32px; height: 32px; border-radius: 8px; cursor: pointer;
+      transition: background-color var(--m-out) var(--m-ease), color var(--m-out) var(--m-ease),
+        transform var(--m-out) var(--m-ease);
+    }
+    header button::after { content: ""; position: absolute; inset: -6px; }
+    header button:hover { background: var(--subtle-3); color: var(--text); }
+    header button:active { transform: scale(.985); transition-duration: var(--m-press); }
+
+    main { display: flex; flex-direction: column; height: calc(100% - 40px); padding: 12px 14px 14px; gap: 10px; }
+    .composer { display: flex; gap: 8px; align-items: flex-end; }
+    textarea {
+      flex: 1; min-height: 56px; max-height: 140px; resize: vertical;
+      padding: 9px 10px; border: 1px solid var(--line-strong); border-radius: 8px;
+      background: var(--surface); color: var(--text);
+      /* UPG-DESK-SELECT-001：输入区字号从继承 13px 抬到 15px，行高跟着走。 */
+      font-family: inherit; font-size: 15px; line-height: 1.5; outline: none;
+      transition: border-color var(--m-in) var(--m-ease);
+    }
+    /* UPG-DESK-SELECT-001：焦点环从「2px 淡晕 + 过渡」改成 0s 即时出现的 2px 朱砂描边。 */
+    textarea:focus {
+      border-color: var(--action);
+      outline: 2px solid var(--action);
+      outline-offset: 1px;
+      transition-duration: 0s;
+    }
+    button.primary {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      height: 44px; min-width: 92px;
+      border: 0; border-radius: 8px; background: var(--action); color: var(--action-on);
+      padding: 0 20px; font-family: inherit; font-size: 15px; font-weight: 500; line-height: 1;
+      cursor: pointer; white-space: nowrap;
+      transition: background-color var(--m-out) var(--m-ease), transform var(--m-out) var(--m-ease);
+    }
+    button.primary:hover:not(:disabled) { background: color-mix(in oklab, var(--action) 86%, var(--ink)); }
+    button.primary:active:not(:disabled) { transform: translateY(1px) scale(.985); transition-duration: var(--m-press); }
+    button.primary:disabled { opacity: .45; cursor: default; }
+    /* 12px 内联转圈：加载时按钮宽度不变（文案留位），只多一颗 spinner。 */
+    .qa-spin {
+      width: 12px; height: 12px; flex: none; border-radius: 999px;
+      border: 1.5px solid color-mix(in oklab, currentColor 30%, transparent);
+      border-top-color: currentColor;
+      animation: qa-spin 700ms linear infinite;
+    }
+    @keyframes qa-spin { to { transform: rotate(360deg); } }
+
+    .status { min-height: 18px; color: var(--muted); font-size: 13px; }
+    /* UPG-DESK-SELECT-001：检索范围分段控件（32px 选项 + 8px 轨道，与主 Web 的分段同规格）。 */
+    .qa-toolbar { display: flex; align-items: center; gap: 12px; margin: 2px 0 0; }
+    .qa-seg {
+      display: inline-flex; flex: none; gap: 2px; padding: 2px;
+      border-radius: 8px; background: var(--subtle-2);
+    }
+    .qa-seg [role="radio"] {
+      height: 32px; padding: 0 14px; border: 0; border-radius: 6px;
+      background: transparent; color: var(--muted);
+      font-family: inherit; font-size: 13px; font-weight: 500; line-height: 1; cursor: pointer;
+      transition: background-color var(--m-out) var(--m-ease), color var(--m-out) var(--m-ease);
+    }
+    .qa-seg [role="radio"]:hover { color: var(--ink); }
+    .qa-seg [role="radio"][aria-checked="true"] {
+      background: var(--surface); color: var(--ink);
+      box-shadow: 0 1px 2px color-mix(in oklab, var(--ink) 12%, transparent);
+    }
+    .qa-seg [role="radio"]:focus-visible {
+      outline: 2px solid var(--action); outline-offset: 2px; transition-duration: 0s;
+    }
+    .qa-scope-hint { color: var(--muted); font-size: 13px; }
+    .status.error { color: var(--danger); }
+    .results { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+    .empty { color: var(--muted); text-align: center; padding: 28px 8px; font-size: 13px; }
+
+    .hit {
+      border: 1px solid var(--line); border-radius: 10px; background: var(--surface); padding: 10px 12px;
+      animation: qa-hit-in 200ms var(--m-ease-enter) both;
+      animation-delay: calc(var(--qa-i, 0) * 20ms);
+      transition: background-color 120ms var(--m-ease), border-color 120ms var(--m-ease);
+    }
+    /* UPG-DESK-SELECT-001：键盘选中行 = --subtle-3 底 + 2px 朱砂左锚点。 */
+    .hit[aria-selected="true"] {
+      background: var(--subtle-3);
+      border-color: var(--line-strong);
+      box-shadow: inset 2px 0 0 var(--seal);
+    }
+    .sr-only {
+      position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+      overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
+    }
+    @keyframes qa-hit-in {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: none; }
+    }
+    .hit-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+    .hit-ref {
+      font-family: var(--font-mono); font-size: 13px; color: var(--muted);
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    /* 小标签按 .ui-chip 规格：22px 高 / 6px 圆角 / 13px·500 / 4% 墨底 + 11% 内描边 + 6px 语义点。 */
+    .hit-badge {
+      display: inline-flex; align-items: center; gap: 6px; flex: none;
+      height: 22px; max-width: 24ch; padding: 0 8px; border-radius: 6px;
+      background: color-mix(in oklab, var(--ink) 4%, transparent);
+      color: var(--muted); font-size: 13px; font-weight: 500; line-height: 1;
+      box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ink) 11%, transparent);
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .hit-badge::before {
+      content: ""; width: 6px; height: 6px; flex: none; border-radius: 999px;
+      background: currentColor; opacity: .55;
+    }
+    .hit-snippet {
+      margin: 0 0 8px; white-space: pre-wrap; word-break: break-word;
+      max-height: 7.5em; overflow: hidden; font-size: 13px; color: var(--text);
+    }
+    .hit-actions { display: flex; justify-content: flex-end; }
+    .hit-actions button {
+      display: inline-flex; align-items: center; min-height: 36px;
+      border: 1px solid var(--line-strong); background: var(--surface); color: var(--text);
+      border-radius: 8px; padding: 0 14px;
+      font-family: inherit; font-size: 14px; font-weight: 500; cursor: pointer;
+      transition: background-color var(--m-out) var(--m-ease), border-color var(--m-out) var(--m-ease);
+    }
+    .hit-actions button:hover { background: var(--subtle-2); border-color: var(--line-strong); }
+    .hit-actions button:active { transform: scale(.985); }
+    footer { color: var(--muted); font-size: 13px; text-align: center; }
+
+    @media (prefers-reduced-motion: reduce) {
+      .hit, .qa-spin { animation: none; }
+      .hit { opacity: 1; transform: none; }
+      header button:active, button.primary:active:not(:disabled), .hit-actions button:active { transform: none; }
+      textarea, button.primary, header button, .hit-actions button, .hit, .qa-seg [role="radio"] { transition: none; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <span class="qa-seal" aria-hidden="true">问</span>
+    <span class="title">随手问 · Quick Ask</span>
+    <span class="hint qa-hint">
+      <kbd class="qa-kbd" data-qa-shortcut>Alt+Space</kbd><span>唤出</span>
+      <span aria-hidden="true">·</span>
+      <kbd class="qa-kbd">Esc</kbd><span>收起</span>
+    </span>
+    <button id="close" title="收起" aria-label="收起">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+        stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+    </button>
+  </header>
+  <main>
+    <div class="composer">
+      <label class="sr-only" for="question">要检索的问题</label>
+      <textarea id="question" rows="2" placeholder="问一句，搜本地知识库…" autofocus
+        aria-controls="results" aria-describedby="status"></textarea>
+      <button class="primary" id="ask"><span class="qa-spin" aria-hidden="true" hidden></span><span>检索</span></button>
+    </div>
+    <div class="qa-toolbar">
+      <div class="qa-seg" role="radiogroup" aria-label="检索范围" data-qa-scope-group>
+        <button type="button" role="radio" aria-checked="true" data-scope="all">全部</button>
+        <button type="button" role="radio" aria-checked="false" data-scope="current" tabindex="-1">本库</button>
+      </div>
+      <span class="qa-scope-hint" id="scope-hint">在全部知识库里检索</span>
+    </div>
+    <div class="status" id="status" role="status" aria-live="polite"></div>
+    <div class="results" id="results" role="listbox" aria-label="检索结果">
+      <div class="empty">输入问题后回车检索。选中片段可「转入主会话」继续追问。</div>
+    </div>
+    <footer>检索完全在本机完成 · 片段含文件与行/页引用</footer>
+  </main>
+
+  <script>
+    (function () {
+      "use strict";
+      var bridge = window.__heming_quickAskUI;
+      var input = document.getElementById("question");
+      var askButton = document.getElementById("ask");
+      var statusEl = document.getElementById("status");
+      var resultsEl = document.getElementById("results");
+      var currentHits = [];
+      var currentQuestion = "";
+      var optionEls = [];
+      var activeIndex = -1;
+      // UPG-DESK-SELECT-001：检索范围（全部 / 本库）。「本库」= 主窗口里当前打开的知识库，
+      // 具体过滤在主窗口 web 侧的 quickAskBridge 里做——浮窗拿不到 vault 身份。
+      var scopeEls = Array.prototype.slice.call(document.querySelectorAll("[data-scope]"));
+      var scopeHint = document.getElementById("scope-hint");
+      var currentScope = "all";
+
+      function setStatus(text, isError) {
+        statusEl.textContent = text || "";
+        statusEl.classList.toggle("error", !!isError);
+      }
+
+      // 统一加载态：按钮禁用 + .is-loading + aria-busy + 内联 spinner 同时开关，
+      // 文案「检索」保持不变，所以按钮宽度不会随状态跳动（UPG-DESK-MOTION-001）。
+      function setLoading(loading) {
+        askButton.disabled = !!loading;
+        askButton.classList.toggle("is-loading", !!loading);
+        askButton.setAttribute("aria-busy", loading ? "true" : "false");
+        var spin = askButton.querySelector(".qa-spin");
+        if (spin) spin.hidden = !loading;
+      }
+
+      function referenceOf(hit) {
+        var parts = [];
+        if (hit.line !== undefined && hit.line !== null) parts.push("L" + hit.line);
+        if (hit.page !== undefined && hit.page !== null) parts.push("P" + hit.page);
+        return parts.length ? " · " + parts.join(" ") : "";
+      }
+
+      function setScope(next, focus) {
+        currentScope = next === "current" ? "current" : "all";
+        scopeEls.forEach(function (el) {
+          var on = el.getAttribute("data-scope") === currentScope;
+          el.setAttribute("aria-checked", on ? "true" : "false");
+          el.setAttribute("tabindex", on ? "0" : "-1");
+          if (on && focus && typeof el.focus === "function") el.focus();
+        });
+        if (scopeHint) {
+          scopeHint.textContent = currentScope === "current" ? "只在当前打开的知识库里检索" : "在全部知识库里检索";
+        }
+      }
+
+      // 左右/上下键在同一组里移动选择（roving tabindex + 自动聚焦）。
+      function stepScope(delta) {
+        var index = currentScope === "current" ? 1 : 0;
+        setScope(index + delta > 0 ? "current" : "all", true);
+      }
+
+      scopeEls.forEach(function (el) {
+        el.addEventListener("click", function () { setScope(el.getAttribute("data-scope"), false); });
+        el.addEventListener("keydown", function (event) {
+          if (event.key === "ArrowRight" || event.key === "ArrowDown") { event.preventDefault(); stepScope(1); }
+          else if (event.key === "ArrowLeft" || event.key === "ArrowUp") { event.preventDefault(); stepScope(-1); }
+        });
+      });
+      setScope("all", false);
+
+      function render(hits) {
+        currentHits = Array.isArray(hits) ? hits : [];
+        resultsEl.textContent = "";
+        optionEls = [];
+        activeIndex = -1;
+        input.removeAttribute("aria-activedescendant");
+        if (!currentHits.length) {
+          var empty = document.createElement("div");
+          empty.className = "empty";
+          empty.textContent = currentQuestion
+            ? (currentScope === "current" ? "本库没有命中，切到「全部」再试。" : "没有找到相关片段，换个说法试试。")
+            : "输入问题后回车检索。";
+          resultsEl.appendChild(empty);
+          return;
+        }
+        currentHits.forEach(function (hit, index) {
+          var card = document.createElement("article");
+          card.className = "hit";
+          // UPG-DESK-SELECT-001：每张片段卡就是一个 listbox option。
+          card.id = "qa-hit-" + index;
+          card.setAttribute("role", "option");
+          card.setAttribute("aria-selected", "false");
+          optionEls.push(card);
+          // 200ms 入场 + 每项 20ms 错峰（最多 4 项），再往后同步出现，避免长列表拖尾。
+          card.style.setProperty("--qa-i", String(Math.min(index, 3)));
+
+          var head = document.createElement("div");
+          head.className = "hit-head";
+          var ref = document.createElement("span");
+          ref.className = "hit-ref";
+          ref.textContent = (hit.rel || "(未知文件)") + referenceOf(hit);
+          ref.title = ref.textContent;
+          head.appendChild(ref);
+          if (hit.heading) {
+            var badge = document.createElement("span");
+            badge.className = "hit-badge";
+            badge.textContent = hit.heading.slice(0, 40);
+            head.appendChild(badge);
+          }
+          card.appendChild(head);
+
+          var snippet = document.createElement("p");
+          snippet.className = "hit-snippet";
+          snippet.textContent = hit.snippet || "";
+          card.appendChild(snippet);
+
+          var actions = document.createElement("div");
+          actions.className = "hit-actions";
+          var button = document.createElement("button");
+          button.type = "button";
+          button.textContent = "转入主会话";
+          button.addEventListener("click", function () {
+            transferHit(index);
+          });
+          actions.appendChild(button);
+          card.appendChild(actions);
+          resultsEl.appendChild(card);
+        });
+      }
+
+      // UPG-DESK-SELECT-001：键盘走位。上下键在片段之间移动，回车把选中片段交给主会话。
+      function setActive(next) {
+        if (!optionEls.length) return;
+        var clamped = Math.max(0, Math.min(optionEls.length - 1, next));
+        if (activeIndex >= 0 && optionEls[activeIndex]) {
+          optionEls[activeIndex].setAttribute("aria-selected", "false");
+        }
+        activeIndex = clamped;
+        var el = optionEls[clamped];
+        el.setAttribute("aria-selected", "true");
+        input.setAttribute("aria-activedescendant", el.id);
+        if (typeof el.scrollIntoView === "function") {
+          el.scrollIntoView({ block: "nearest" });
+        }
+      }
+
+      function transferHit(index) {
+        if (!bridge) return;
+        if (!currentHits[index]) return;
+        bridge.transfer(currentQuestion, currentHits[index]);
+        setStatus("已转入主会话");
+        bridge.close();
+      }
+
+      function runAsk() {
+        if (!bridge) { setStatus("Quick Ask 桥未就绪", true); return; }
+        var question = input.value.trim();
+        if (!question) { setStatus("请输入问题", true); input.focus(); return; }
+        currentQuestion = question;
+        setStatus("检索中…");
+        setLoading(true);
+        bridge.ask(question, { scope: currentScope }).then(function (payload) {
+          setLoading(false);
+          if (!payload || payload.error) {
+            setStatus((payload && payload.error) || "检索失败", true);
+            render([]);
+            return;
+          }
+          setStatus((payload.scope === "current" ? "本库命中 " : "找到 ") + (payload.hits || []).length + " 个片段");
+          render(payload.hits || []);
+        }).catch(function (error) {
+          setLoading(false);
+          setStatus("检索失败：" + ((error && error.message) || error), true);
+        });
+      }
+
+      askButton.addEventListener("click", runAsk);
+      input.addEventListener("keydown", function (event) {
+        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+          if (!optionEls.length) return;
+          event.preventDefault();
+          setActive(activeIndex + (event.key === "ArrowDown" ? 1 : -1));
+          return;
+        }
+        if (event.key === "Enter" && !event.shiftKey) {
+          event.preventDefault();
+          if (activeIndex >= 0 && optionEls[activeIndex]) { transferHit(activeIndex); return; }
+          runAsk();
+        }
+        if (event.key === "Escape") { event.preventDefault(); if (bridge) bridge.close(); }
+      });
+      document.addEventListener("keydown", function (event) {
+        if (event.key === "Escape" && document.activeElement !== input) {
+          if (bridge) bridge.close();
+        }
+      });
+      document.getElementById("close").addEventListener("click", function () {
+        if (bridge) bridge.close();
+      });
+      if (bridge && typeof bridge.getShortcut === "function") {
+        bridge.getShortcut().then(function (shortcut) {
+          var shortcutEl = document.querySelector("[data-qa-shortcut]");
+          if (typeof shortcut === "string" && shortcut && shortcutEl) {
+            // 只替换键帽里的键名，保留「唤出 / 收起」的排版与键帽样式。
+            shortcutEl.textContent = shortcut;
+          }
+        }).catch(function () { /* 提示文案用默认值即可 */ });
+      }
+      input.focus();
+    })();
+  </script>
+</body>
+</html>

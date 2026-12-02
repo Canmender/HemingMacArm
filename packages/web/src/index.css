@@ -1,0 +1,1325 @@
+/*
+ * Tailwind v4 入口写法：
+ * - v3 的三条 @tailwind 指令（base/components/utilities）合并成一条 @import；
+ * - @config 把现有 tailwind.config.js 接回来，本仓自定义色板（line / line-soft / ink /
+ *   muted / panel）与阴影（card / float）因此保持**同名同值**，500+ 处 className 不用改；
+ * - 迁移目标是「观感与 v3 逐像素一致」，所以不改任何 token 取值。
+ */
+@import "tailwindcss";
+@import "./styles/ui-layout-primitives.css";
+@import "./styles/ui-controls-primitives.css";
+@import "./styles/ui-motion-primitives.css";
+@config "../tailwind.config.js";
+
+/*
+ * ── 自有字体（视觉重构 · Editorial Ink）────────────────────────────────
+ *
+ * 此前全站是纯系统字体栈，没有任何字形识别度——同样的信息量，观感却像「默认模板」。
+ * 这里本地内置一套拉丁展示/正文字体（Instrument Sans，可变字重 400–700）与一套
+ * 等宽字体（DM Mono 400/500），CJK 继续回落到系统字体（字体文件只覆盖拉丁，
+ * 中文字形交给 PingFang / 微软雅黑，避免下载数 MB 的中文字库）。
+ *
+ * 为什么本地自带而不是 Google Fonts CDN：桌面端是 file:// 加载，离线必须可用；
+ * 三个 woff2 合计约 60 KB，纳入构建产物不会拖慢启动。
+ * unicode-range 只圈拉丁，让中文自动走后面的 CJK 栈，不会被拉丁字体的缺字框替换。
+ */
+@font-face {
+  font-family: "Instrument Sans";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("./assets/fonts/instrument-sans-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC,
+    U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215,
+    U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "DM Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("./assets/fonts/dm-mono-400-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC,
+    U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215,
+    U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "DM Mono";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("./assets/fonts/dm-mono-500-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC,
+    U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215,
+    U+FEFF, U+FFFD;
+}
+
+/*
+ * ── 字体族 token（d.68 · 工作流 B）────────────────────────────────────
+ *
+ * 只做「中文桌面字体栈」的收口，不加载任何外部字体（应用离线运行、桌面端是
+ * file:// 加载，外部字体既慢又可能被墙）。顺序按「拉丁 → 中文 → 系统默认」：
+ *   -apple-system / BlinkMacSystemFont（macOS 系统拉丁）→ Segoe UI（Windows 拉丁）→
+ *   PingFang SC（macOS 中文）→ HarmonyOS Sans SC（鸿蒙）→ Microsoft YaHei UI /
+ *   Microsoft YaHei（Windows 简体中文 UI 字体，微软官方推荐）→ Noto Sans SC → system-ui。
+ * 拉丁放在 CJK 之前是有意的：CJK 字体优先会让英文/数字被中文字体接管，
+ * 字宽与字重都不稳（调研文档 §3.2 同结论）。
+ * 等宽同理：JetBrains Mono（用户自装）→ Cascadia Code（Windows Terminal 自带）→
+ * Sarasa Mono SC / Noto Sans Mono CJK SC（中文等宽）→ Consolas。
+ *
+ * 为什么走 `@theme` 而不是只给 body 写 font-family：仓里有 `font-sans` / `font-mono`
+ * 工具类（代码块、InlineText 的 <code> 等），只改 body 会留下一半字体不跟随。
+ */
+@theme {
+  --font-sans: var(--heming-font-sans);
+  --font-mono: var(--heming-font-mono);
+  /* REQ-026：编辑部式标题的衬线展示栈。只给主标题/登录标题用，正文仍走 sans。 */
+  --font-display: var(--heming-font-display);
+
+  /*
+   * ── 字号刻度（d.141）────────────────────────────────────────────────
+   * 此前全仓 650+ 处 `text-[Npx]` 散落在 9/10/11/12/13/14/15/16/17/18/20/22/26
+   * 共 13 个值上，同一层级的文字在不同页面能差 1–2px，是「看起来不齐」的主因
+   * （见 docs/v2-minimal-refactor/RULES.md D3）。
+   *
+   * 收敛为两套刻度（d.141 + 2026-11-14 审计 A4；2026-11-21 全局可读性轮整体上移一档）：
+   *   正文/界面：12（元信息）13（紧凑 UI）14（正文）15（强调正文）
+   *             18（区块标题）20（次级数字）24（页标题）
+   *   数字展示：20（次级统计）24（卡片统计）28（主统计，仅无页标题的数据视图）
+   * 上移的理由：11px 在 Windows 125% 缩放下仍是「要凑近看」的尺寸，而它曾被 Kbd、
+   * 表头、徽标甚至说明句共用；现在最小档 12px，正文档 14/15px，与语义排版类
+   * （.ui-body / .ui-body-sm / .ui-caption）保持同一口径。
+   * 只声明 font-size、不声明 line-height：既有代码的 leading-* 与各处行高不改，
+   * 保证「换类名不改观感」。
+   */
+  /* UPG-CORE-DESIGN-002：正文引入 16px 绝对下限（基准 taste-skill §2.4），
+     .ui-body 用它，读句子不再落在 15px。 */
+  --text-ui-body: 16px;
+  --text-ui-xs: 12px;
+  --text-ui-sm: 13px;
+  --text-ui-md: 14px;
+  --text-ui-base: 15px;
+  --text-ui-block: 18px;
+  --text-ui-lg: 20px;
+  --text-ui-xl: 24px;
+  /* UPG-CHAT-DESIGN-015：Markdown 一级标题专用档。
+     此前 h1 走 18px（text-ui-block）、h2 走 15px、h3 走 14px——**标题比正文还小**，
+     层级完全倒挂。22px 是编辑器阅读面（h1 > h2 18 > h3 16 > 正文 16）里唯一缺的那一档。 */
+  --text-ui-h1: 22px;
+  --text-num-sm: 20px;
+  --text-num-md: 24px;
+  --text-num-lg: 28px;
+
+  /*
+   * 行高：只登记一个「阅读行高」档（长文正文，Markdown 预览/笔记正文）。
+   * 界面里的 leading-tight/snug/normal 已够覆盖按钮、标题、表行；
+   * 长文 1.75 是阅读性取舍（1.6 以下中文密排会挤），所以给它一个名字，
+   * 不再散写 leading-[1.75]（2026-11-14 审计 A5：行高要收成可数的一档）。
+   */
+  --leading-reading: 1.75;
+
+  /*
+   * ── 动效刻度（d.141）──────────────────────────────────────────────
+   * 既有 100/150/160/200/280/300/500ms 七种时长混用；收敛为三档：
+   *   fast 120ms（hover/press/开关）、base 180ms（展开/淡入态切换）、slow 280ms（入场/浮层）
+   * 统一缓动 ease-out-soft，等价 `cubic-bezier(.22,.61,.36,1)`：起步快、收尾稳，
+   * 比浏览器默认 ease 更像桌面客户端。所有动效仍受 prefers-reduced-motion 兜底。
+   */
+  --ease-out-soft: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --transition-duration-fast: 120ms;
+  --transition-duration-base: 180ms;
+  --transition-duration-slow: 280ms;
+
+  /* 让「不写时长」的 transition 也走同一刻度：Tailwind v4 的这两个主题键是
+     transition-* 工具类的默认值（原来 150ms / ease），覆盖后全仓过渡时长一致，
+     省掉逐处补 duration-base。 */
+  --default-transition-duration: var(--transition-duration-base);
+  --default-transition-timing-function: var(--ease-out-soft);
+}
+
+/*
+ * v4 把默认边框色从 v3 的 gray-200 改成了 currentColor —— 所有没写颜色的 border
+ * 会从浅灰变成正文黑，观感差很多。这里在 base 层把默认值恢复成 v3 的 #e5e7eb；
+ * 显式颜色工具类（border-line / border-ink 等）在 utilities 层，优先级更高，不受影响。
+ */
+@layer base {
+  *,
+  ::before,
+  ::after,
+  ::backdrop,
+  ::file-selector-button {
+    border-color: var(--line, #e5e7eb);
+  }
+
+  /* 可点击元素统一手型（d.140 R2）：全仓此前只有 29 处手写 cursor-pointer，
+     大量 <button> 在 Windows 上是默认箭头，看着像不可点。按标签兜底，
+     个别需要默认光标的（拖拽手柄/禁用态）由 utilities 覆盖。 */
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  summary,
+  label[for] {
+    cursor: pointer;
+  }
+
+  /* 焦点环静态基线（d.140 R2）：GlobalFocusRing 只在 JS 注入 <style> 时生效，
+     禁脚本/首帧会整站没有焦点提示。这里补一份与注入版同参数的基线；
+     带 outline-hidden 的控件仍由注入版压过（那一层不进 @layer）。 */
+  :where(a, button, summary, input, select, textarea):focus-visible {
+    outline: var(--focus-ring-width) solid var(--focus-ring-color);
+    outline-offset: var(--focus-ring-offset);
+  }
+
+  /* UPG-PLG-MOTION-005：焦点环是「状态确认」而不是「过渡动画」，
+     必须在 0s 出现；否则 Tailwind 的 transition-colors（180ms）会把
+     焦点环也从浅到深淡进来，键盘用户会觉得迟钝。 */
+  :where(a, button, summary, input, select, textarea):focus-visible {
+    transition-duration: 0s;
+  }
+
+  /* Editorial Ink 3.0（排版层）：中文正文默认不做合成粗体（Electron 下
+     font-synthesis 会把 500 拉成假粗，笔画糊成一团）；标题行用 balance 避免孤字，
+     正文段落用 pretty 让末行不落单字。text-autospace 保留中西文混排的天然间隙。 */
+  html {
+    text-autospace: normal;
+    font-synthesis-weight: none;
+  }
+  /* 标题行用 balance 避免孤字，正文段落用 pretty 让末行不落单字。
+     这里只挂标签选择器：.ui-page-title / .ui-section-title 的块有自己的字重契约，
+     在 base 层重复定义会让守卫/后写规则读到错误的「同名块」。 */
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+  p,
+  .markdown-body p,
+  .markdown-body li {
+    text-wrap: pretty;
+  }
+}
+
+/*
+ * 聊天页横向留白（d.140 R1）：桌面 24px；≤640 收到 12px——375 视口下 24px 两侧
+ * 留白会吃掉 1/8 可用宽度。用变量而不是逐处响应式类，是因为 ChatPage 里 15 处
+ * 内边距（页头/提示条/消息区/composer）必须一起跟随，否则行基线会错位。
+ */
+:root {
+  --chat-gutter: 1.5rem;
+  /*
+   * 对话阅读列宽（UPG-CHAT-DESIGN-003 / DESIGN-007）：空状态页与会话页共用同一档，
+   * 发出第一句话时不再从 600px 横跳到 1080px；800px 在 16px 正文下约 66ch 的可读行长，
+   * 轨迹/上下文这类表格面板另用更宽的一档。
+   */
+  --chat-col-max: 800px;
+  /* 轨迹/上下文这类表格式面板放宽一档（列多，窄列会挤成两三行）。 */
+  --chat-col-wide: 1040px;
+}
+
+@media (max-width: 640px) {
+  :root {
+    --chat-gutter: 0.75rem;
+  }
+}
+
+/*
+ * ── 主题 token（d.67 T3 暗色主题）────────────────────────────────────
+ *
+ * light 值 = 改造前 Tailwind 配置里的字面量（逐像素不变）；dark 在
+ * [data-theme="dark"] 覆盖。所有页面 className 只引用 token 名，不关心当前主题。
+ *
+ * 为什么放在 :root：既能被 [data-theme] 覆盖，也能被更具体的元素变量覆盖
+ * （例如桌宠窗口可用自己的 data-theme 独立控制）。
+ */
+:root {
+  /* 焦点环单一真源（P2-G4）：基线规则与运行时注入版都读这三个变量，避免两份参数各自漂移。
+     注入版（components/a11y/GlobalFocusRing.tsx）靠「未分层样式晚于 utilities 插入」压过
+     `outline-hidden`，这里只提供数值，不复制参数。 */
+  --focus-ring-width: 2px;
+  --focus-ring-offset: 2px;
+  --focus-ring-color: var(--heming-accent, #1a1a1a);
+
+  --line: #e6e6e6;
+  --line-soft: #ececec;
+  --line-strong: #8c8c8c;
+  --muted: #6f6f6f;
+  --ink: #1a1a1a;
+  --panel: #fbfaf7;
+  --surface: #ffffff;
+  --subtle: #f7f6f2;
+  /* Editorial Ink 3.0：表面阶梯从冷灰改到暖纸 OKLCH（H=85），与 --subtle 同一色相，
+     只是明度递减；C 0.006–0.008 足够让三级灰在纸上分出层次，又不会读出色偏。 */
+  --subtle-2: oklch(0.958 0.006 85);
+  --subtle-3: oklch(0.941 0.007 85);
+  --subtle-4: oklch(0.922 0.008 85);
+  /* 弹窗遮罩：此前 23 处手写 bg-black/10·20·30·75，四种不透明度的「同一层意思」。
+     统一成一个 token，暗色下需要更重（深底上 20% 黑几乎看不出遮罩）。 */
+  --scrim: rgb(0 0 0 / 0.20);
+  --body: #555555;
+  /* 占位符对比度（d.68）：#b8b8b8 在 #ffffff 上只有约 2.0:1，低于 WCAG 2.2 AA 的 3:1；
+     #767676 ≈ 4.5:1，仍明显弱于正文，观感上还是「占位」而不是「已输入」。 */
+  --placeholder: #767676;
+  --danger: #b42318;
+  --danger-soft: #fef3f2;
+  --danger-line: #fecdca;
+  --warn: #b45309;
+  --success: #1d6b3a;
+  /* 近 30 日用量热力图（TokenHeatmap）的 5 档底色：亮色用蓝阶，暗色单独给一套，
+     避免组件里写死 #f1f4f7 导致暗色下 30 个白方块（d.68 自检发现）。 */
+  --heat-0: #f1f4f7;
+  --heat-1: #dbeafe;
+  --heat-2: #93c5fd;
+  --heat-3: #3b82f6;
+  --heat-4: #1d4ed8;
+  /* 开关（Switch）轨道/滑块（UPG-CORE-SELECT-002）：关态用 48% 墨混色，
+     对 #fff 表面 >=3.3:1（原 #d8d8d8 仅 1.43:1，不满足 WCAG 1.4.11）。 */
+  --switch-off: color-mix(in oklab, var(--ink) 48%, var(--surface));
+  --switch-off-hover: color-mix(in oklab, var(--ink) 58%, var(--surface));
+  --switch-knob: #ffffff;
+  /*
+   * 模型页视觉层（d.124 UI/UX 轮）：图表、头像、插图、语义软底此前散落在组件里写死
+   * 亮色十六进制，暗色下要么白块要么看不清。统一收成 token，组件只引用变量。
+   */
+  /* 搜索结果命中片段的高亮底/字：亮色黄底深字；暗色不能沿用（刺眼且对比不足）。 */
+  --mark-bg: #fde68a;
+  --mark-ink: #3b2b00;
+  --chart-1: #2f6feb;
+  /* d.140 R2：#7c6bd6 是「AI 紫」，与全站墨色/蓝色语义都不同支；换成蓝绿后
+     与 chart-1 蓝色仍可分（色相大约差 130°），也不再落进紫粉套路。 */
+  --chart-2: #0f9d8a;
+  /* 第三个指标（首字）用琥珀：与蓝、蓝绿都不同色相，且不是「告警红」——首字慢是
+     体验问题，不是错误。暗色版对应在下方 :root[data-theme="dark"] 里。 */
+  --chart-3: #c2761b;
+  /* 第四个指标（花费）用铜棕：钱的量级和另外三件事分开；不用紫/粉（AI 套路色）。 */
+  --chart-4: #9a5a33;
+  --chart-grid: #e4e7ec;
+  /* 图表轴标签：#98a2b3 在白底上只有 2.4:1，读不出具体刻度；压到 #5c6673 ≈ 5.7:1。 */
+  --chart-label: #5c6673;
+  --avatar-1: #9a5a33;
+  --avatar-2: #2f6feb;
+  /* d.413 R3：#0f9d8a 配白字只有 3.4:1，压暗到 #0c7d6f（≈5:1）再用于头像。 */
+  --avatar-3: #0c7d6f;
+  --avatar-4: #b45309;
+  --avatar-5: #1f6f54;
+  --avatar-6: #4b5563;
+  /* 头像前景与用户主题色解耦：头像底是固定的六色板，前景只按明/暗主题切换。 */
+  --avatar-on: #ffffff;
+  --info: #2f6feb;
+  --info-soft: #e8f1ff;
+  --info-line: #cfe0ff;
+  /* 语义色上的前景（d.140 R2）：暗色下 --danger 是亮红 #ff8a80，配白字只有 1.7–2.3:1，
+     远低于 4.5:1。每个语义底都配一个 on 色，按钮/徽标只引用它，不再各自决定黑白。 */
+  --danger-on: #ffffff;
+  --warn-on: #ffffff;
+  --success-on: #ffffff;
+  --info-on: #ffffff;
+  /* 浮层投影只留一级（d.140 R2）：此前 card / overlay / float / xl / plugin 五套并存，
+     页面里叠起来深浅不一。规则改为「卡片靠描边、浮层靠这一层」。 */
+  --shadow-overlay: 0 8px 24px rgb(0 0 0 / 0.14);
+  /* 另外两级常用投影也收进 token：raised=选中分段/浮起 Tab，interactive=卡片 hover。
+     之前页面里散着 7 处手写 rgba 阴影，亮暗深浅不一致。 */
+  --shadow-raised: 0 1px 3px rgb(0 0 0 / 0.10);
+  --shadow-interactive: 0 6px 18px rgb(0 0 0 / 0.10);
+  /* 循环动画只留两档：慢=骨架屏/呼吸，快=进行中指示。 */
+  --motion-loop-slow: 1.4s;
+  --motion-loop-fast: 0.7s;
+  /* 细滚动条走 token（暗色有单独一套，见下方 [data-theme="dark"]）。 */
+  --scrollbar-thumb: #d0d0d0;
+  --scrollbar-thumb-hover: #a8a8a8;
+  /* 编辑感层次：铜色竖线 + 极淡的暖底面，给「首页重点区 / 空态」做锚点。
+     独立于用户可选主题色——默认主题色是墨黑，若跟着它走就又退回近单色的灰底。 */
+  --editorial-rule: #9a5a33;
+  --editorial-surface: #fdfbf9;
+  --editorial-on-ink: #d99a6c;
+  /* REQ-026 朱砂：亮底直接用 #a63d2e（在 --subtle 上 5.83:1）；
+     深底不可复用同一个值（在 #16171a 上只有 2.84:1），暗色主题另给 --seal。 */
+  --seal: #a63d2e;
+  --warn-soft: #fffaf2;
+  --warn-line: #fde6c8;
+  --success-soft: #f4fbf6;
+  --success-line: #cfe8d8;
+  /* 控制台输出：两套主题都保持深底（终端语义），亮色下也不跟随白底 */
+  --console-bg: #111214;
+  --console-ink: #e8e8e8;
+  /* 字体栈（视觉重构 · Editorial Ink）：拉丁用本地自带的 Instrument Sans / DM Mono，
+      CJK 仍走系统字体（PingFang SC / 微软雅黑）——顺序「拉丁在前、CJK 在后」，
+      Instrument Sans 只覆盖拉丁，中文自动落到后面的 CJK 字体，不会出现缺字框。 */
+  --heming-font-sans: "Instrument Sans", -apple-system, BlinkMacSystemFont, "Segoe UI",
+    "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC",
+    system-ui, sans-serif;
+  --heming-font-mono: "DM Mono", ui-monospace, "JetBrains Mono", "Cascadia Code", "Cascadia Mono",
+    Consolas, "Sarasa Mono SC", "Noto Sans Mono CJK SC", "Courier New", monospace;
+  /* REQ-026 展示字体：宋体一脉（macOS 宋体 / Windows 宋体 / 思源宋体 / Noto Serif SC）。
+     与 packages/setup/renderer/styles.css 的 --font-display 同一口径。 */
+  --heming-font-display: "Songti SC", "SimSun", "Source Han Serif SC", "Noto Serif SC", serif;
+  color-scheme: light;
+
+  /* ── Editorial Ink 2.5：三层底色 / 发丝描边 / 非对称动效 ──────────────
+   * 升级规范：docs/v2-minimal-refactor/RULES.md § UPG-CORE-DESIGN-001/003
+   * 原型基准：docs/visual-upgrade-prototype/styles.css
+   * 三层平底色：主地面（暖纸）承载 ≥55% 页面；次地面（同色相降档）承载卡片/面板；
+   * 反相地面（松烟墨）至多一个暗区。无渐变、无玻璃拟态、无模糊底纹。
+   * 既有 --surface/--subtle/--panel 保留为逐像素等价的兼容别名，避免 500+ 处类名改动。
+   */
+  --g-main: #f7f6f2;
+  --g-alt: #efede7;
+  --g-dark: #141517;
+  --ground-base: var(--g-main);
+  --ground-surface: var(--g-alt);
+  --ground-elevated: var(--card, #ffffff);
+  /* 反相地面上的前景恒定浅色（两个主题都用得上，因为反相地面始终是深色）。 */
+  --on-ground-inverse: #f7f6f2;
+  /* 卡片/面板发丝描边：相对墨色 9% 透明混色；暗色下由 ink 变量自动变浅。 */
+  --c-border: color-mix(in oklab, var(--ink) 9%, transparent);
+  --line-strong: color-mix(in oklab, var(--ink) 22%, transparent);
+  /* 静止态卡片无阴影；暗色的 1px 顶部内高光在下方 dark 段给出。 */
+  --card-top-hi: transparent;
+  /* Editorial Ink 3.0：方向性顶光只给英雄浮层/对话框/输入岛——亮色用 72% 白，
+     暗色降到 7%，否则深底上会读成一圈「发光描边」而不是纸压出来的高光。 */
+  --shell-top-hi: inset 0 1px 0 oklch(1 0 0 / 0.72);
+  --hover-shadow: 0 14px 32px -18px color-mix(in oklab, var(--ink) 16%, transparent);
+  /* 非对称零回弹动效：入场 150 / 出场 120 / 按压 90 / 面板 200 / 关闭 120 / 滑块 240ms。 */
+  --m-in: 150ms;
+  --m-out: 120ms;
+  --m-press: 90ms;
+  --m-panel: 200ms;
+  --m-close: 120ms;
+  --m-slide: 240ms;
+  /* 循环节拍：>5s 的循环必须可暂停，节拍收在 2.4s–3.2s（benchmark §3.2 / motion.md:128-184）。 */
+  --m-cycle: 3.2s;
+  --m-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --m-ease-enter: cubic-bezier(0.22, 1, 0.36, 1);
+  --m-ease-io: cubic-bezier(0.65, 0, 0.35, 1);
+  /* Motion 3.0：三条 linear() 弹簧是曲线的唯一真源（Electron 45 起原生支持），
+     逐帧采样点取自临界阻尼/近临界阻尼阶跃响应，不依赖 JS 逐字动画。
+     snappy ζ=1.0（零回弹）→ 高频按钮/开关/页签；smooth ζ=0.96 → 弹窗/菜单/切页；
+     gentle ζ=0.92 → 灵动岛形变与折叠容器。 */
+  --ease-spring-snappy: linear(
+    0, 0.012 3.2%, 0.048 6.5%, 0.19 13.5%, 0.415 21.5%, 0.642 30.5%,
+    0.818 40.5%, 0.926 52%, 0.978 66%, 0.996 82%, 1
+  );
+  --ease-spring-smooth: linear(
+    0, 0.009 2.8%, 0.036 5.8%, 0.148 12%, 0.342 19.5%, 0.568 28%,
+    0.764 37.5%, 0.902 48.5%, 0.974 61%, 0.998 76%, 1.003 88%, 1
+  );
+  --ease-spring-gentle: linear(
+    0, 0.008 2.6%, 0.031 5.4%, 0.128 11.2%, 0.304 18.2%, 0.518 26.4%,
+    0.724 35.8%, 0.878 46.8%, 0.968 59.5%, 1.005 74%, 1.008 86%, 1
+  );
+  --dur-page-enter: 110ms;
+  --dur-stream-fade: 140ms;
+  --dur-popover-in: 180ms;
+  --dur-popover-out: 130ms;
+  --dur-collapse: 220ms;
+  --dur-island-morph: 280ms;
+  /* 触控几何：按钮 44px（小号 36px），与原型基准一致。 */
+  --btn-h: 44px;
+  --btn-h-sm: 36px;
+  /* 圆角阶梯（benchmark §4.1）：软阶 8 / 12 / 20，按钮走 8。 */
+  --r-sm: 8px;
+  --r-md: 12px;
+  --r-lg: 20px;
+  --r-btn: 8px;
+}
+
+[data-theme="dark"] {
+  --line: #2f3136;
+  --line-soft: #2a2c31;
+  --line-strong: #6b707a;
+  --muted: #9aa0a8;
+  --ink: #f2f4f7;
+  --panel: #1a1b1f;
+  --surface: #16171a;
+  --subtle: #111214;
+  /* 端砚表面阶梯（H=255）：三级灰保持冷调，与墨色文字同一色相轴。 */
+  --subtle-2: oklch(0.222 0.007 255);
+  --subtle-3: oklch(0.258 0.008 255);
+  --subtle-4: oklch(0.294 0.009 255);
+  /* 暗色遮罩要更重：深底上 20% 黑基本看不出「下面被挡住了」。 */
+  --scrim: rgb(0 0 0 / 0.55);
+  --body: #c7ccd3;
+  /* 暗色占位符：#6b7078 在 #16171a 上约 3.6:1，偏弱；#8b9199 ≈ 5:1，
+     仍弱于正文 #c7ccd3（约 9:1），层级不丢。 */
+  --placeholder: #8b9199;
+  --danger: #ff8a80;
+  --danger-soft: #2a1a1a;
+  --danger-line: #5a2a2a;
+  --warn: #f0b24a;
+  --success: #6bd08a;
+  /* 热力图暗色档：0 用层级灰（「无」不该在深底上发光），1–4 保持蓝色语义但压暗。 */
+  --heat-0: #232529;
+  --heat-1: #1e3a5f;
+  --heat-2: #1e40af;
+  --heat-3: #2563eb;
+  --heat-4: #60a5fa;
+  /* 暗色开关（UPG-CORE-SELECT-002）：同样用 48% 墨混色，>=3.3:1；滑块浅色。 */
+  --switch-off: color-mix(in oklab, var(--ink) 48%, var(--surface));
+  --switch-off-hover: color-mix(in oklab, var(--ink) 58%, var(--surface));
+  --switch-knob: #e8eaed;
+  /* 模型页视觉层（d.124）：暗色下图表/头像/语义软底单独一套，保证对比度与层次。 */
+  --mark-bg: #5f4d12;
+  --mark-ink: #ffe9a8;
+  --chart-1: #7aa2ff;
+  --chart-2: #4fd8c0;
+  --chart-3: #e0a75a;
+  --chart-4: #d99a6c;
+  --chart-grid: #303339;
+  --chart-label: #9aa0a8;
+  --avatar-1: #d99a6c;
+  --avatar-2: #6f9bff;
+  --avatar-3: #3fbfa9;
+  --avatar-4: #e8a33d;
+  --avatar-5: #4fd8c0;
+  --avatar-6: #8b929c;
+  /* 暗色 avatar 底是亮色（#4fd8c0 等），白字只有 1.6–3.2:1；前景改深色。 */
+  --avatar-on: #101010;
+  --info: #8db4ff;
+  /* 暗色语义底是「亮色」的（#ff8a80 / #6bd08a / #f0b24a），白字在上面全是 1.7–2.3:1。
+     底色越亮，前景越深——四个 on 色都取同色系的深色，保留语义可分。 */
+  --danger-on: #2a0f0f;
+  --warn-on: #241a08;
+  --success-on: #0b2413;
+  --info-on: #0b1626;
+  --shadow-overlay: 0 10px 30px rgb(0 0 0 / 0.55);
+  --shadow-raised: 0 1px 3px rgb(0 0 0 / 0.5);
+  --shadow-interactive: 0 6px 18px rgb(0 0 0 / 0.55);
+  --info-soft: #16233a;
+  --info-line: #2a3f63;
+  --warn-soft: #2a2418;
+  --warn-line: #4a3a1c;
+  --success-soft: #16241b;
+  --success-line: #24402e;
+  --console-bg: #0c0d0f;
+  --console-ink: #d8dbe0;
+  --scrollbar-thumb: #4a4d55;
+  --scrollbar-thumb-hover: #5a5e66;
+  --editorial-rule: #d99a6c;
+  --editorial-surface: #1e1b18;
+  --editorial-on-ink: #9a5a33;
+  /* 朱砂在深底上必须提亮：#e0785f 对 #16171a ≈ 5.99:1、对 --panel ≈ 5.75:1。 */
+  --seal: #e0785f;
+  color-scheme: dark;
+
+  /* Editorial Ink 2.5 暗色三层底色（与原型基准一致）。 */
+  --g-main: #111214;
+  --g-alt: #1a1c20;
+  --g-dark: #0b0c0e;
+  --line-strong: color-mix(in oklab, var(--ink) 24%, transparent);
+  --c-border: color-mix(in oklab, var(--ink) 10%, transparent);
+  /* 卡片/弹层 1px 顶部内高光（6% 白）：靠描边而非发光分层，无模糊。 */
+  --card-top-hi: oklch(1 0 0 / 0.06);
+  --shell-top-hi: inset 0 1px 0 oklch(1 0 0 / 0.07);
+  --hover-shadow: 0 16px 36px -18px rgb(0 0 0 / 0.65);
+  /* 反相地面在暗色下也保持最深墨，前景仍是浅色，避免登录页左右都变黑。 */
+  --on-ground-inverse: #f7f6f2;
+}
+
+/*
+ * ── 模型页视觉层（d.124 UI/UX 轮）────────────────────────────────────
+ *
+ * 用户反馈「图标规范不统一、阴影效果很差」。这里只补**通用基元**，样式全部走
+ * token/CSS 变量，暗色自动跟随（不再靠按类名一一覆盖亮色字面量）：
+ *   · 分段控件（tab / 指标切换）只有一套：底部灰槽 + 选中项浮起；
+ *   · 过滤胶囊只有一套：选中用主题色填充，未选中透明；
+ *   · 折叠区（details）统一去掉浏览器原生三角，换成同一枚 Chevron 图标；
+ *   · 语义提示条统一四色（danger / warn / info / success），圆角与内边距一致；
+ *   · 图标砖统一 40px 圆角方块 + 8% 主题色底，供空态/分区标题复用。
+ */
+@layer components {
+  /* 可点击卡片：UPG-MODEL-MOTION-005——只在精确指针设备抬升，触屏不粘 hover。
+   * 抬升 -2px / 180ms in、120ms out，press 下沉 translateY(1px) scale(.985) / 90ms。
+   * 时长/缓动/投影都走 token，亮暗各一套投影，避免各页面自己写 rgba。 */
+  .ui-card-interactive {
+    transition:
+      box-shadow var(--transition-duration-base) var(--ease-out-soft),
+      border-color var(--transition-duration-base) var(--ease-out-soft),
+      transform var(--transition-duration-base) var(--ease-out-soft);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .ui-card-interactive:hover {
+      border-color: var(--line-strong);
+      box-shadow: var(--shadow-interactive);
+      transform: translateY(-2px);
+      transition-duration: var(--transition-duration-fast);
+    }
+  }
+  .ui-card-interactive:active {
+    transform: translateY(1px) scale(0.985);
+    transition-duration: var(--m-press);
+  }
+
+  /*
+   * UPG-PLG-MOTION-005：命令面板「定位到这里」的高亮与拖入就绪反馈。
+   * 两者都是「确认性光晕」——不是卡片抬起，所以只动 border-color 与 box-shadow，
+   * 且 150ms 进 / 300ms 淡出（进要快、退要慢，眼才跟得上）。
+   */
+  /* UPG-TEAM-MOTION-001：看板拖拽反馈——列高亮（有效 case accent、无效 case 虚线）与卡片抬起。 */
+.ui-drop-col {
+  transition:
+    border-color var(--m-in) var(--m-ease),
+    background-color var(--m-in) var(--m-ease);
+}
+.ui-drop-col--armed {
+  border-color: var(--heming-accent);
+  background-color: color-mix(in oklab, var(--heming-accent) 4%, var(--subtle));
+}
+.ui-drop-col--blocked {
+  border-style: dashed;
+  border-color: var(--line-strong);
+}
+/* UPG-TEAM-MOTION-002：方案进度条只动 transform —— 改 width 会让整行重排。 */
+.ui-plan-bar {
+  height: 4px;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 999px;
+  background-color: var(--subtle-2);
+}
+.ui-plan-bar__fill {
+  height: 100%;
+  border-radius: 999px;
+  background-color: var(--success);
+  transform-origin: left center;
+  transform: scaleX(var(--ratio, 0));
+  transition: transform 300ms var(--m-ease-enter);
+}
+.ui-plan-bar__fill--overdue {
+  background-color: var(--danger);
+}
+@media (prefers-reduced-motion: reduce) {
+  .ui-plan-bar__fill {
+    transition: none !important;
+  }
+}
+.ui-drag-card {
+  transition:
+    transform var(--m-out) var(--m-ease),
+    border-color var(--m-out) var(--m-ease),
+    box-shadow var(--m-out) var(--m-ease),
+    opacity var(--m-out) var(--m-ease);
+}
+@media (hover: hover) and (pointer: fine) {
+  .ui-drag-card:hover {
+    transform: translateY(-2px);
+    border-color: var(--line-strong);
+    box-shadow: var(--shadow-interactive);
+    transition-duration: var(--m-in);
+  }
+}
+.ui-drag-card[data-dragging="true"] {
+  opacity: 0.5;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ui-drop-col {
+    transition: none !important;
+  }
+  .ui-drag-card,
+  .ui-drag-card:hover {
+    transform: none !important;
+    transition: none !important;
+  }
+}
+
+.ui-locate {
+    transition:
+      box-shadow 300ms var(--m-ease),
+      border-color 300ms var(--m-ease);
+  }
+  .ui-locate--on {
+    box-shadow: 0 0 0 2px color-mix(in oklab, var(--heming-accent) 30%, transparent);
+  }
+  .ui-dropzone {
+    transition:
+      border-color var(--m-in) var(--m-ease),
+      background-color var(--m-in) var(--m-ease),
+      box-shadow var(--m-in) var(--m-ease);
+  }
+  .ui-dropzone--armed {
+    border-color: var(--ink);
+    background-color: var(--subtle-2);
+    box-shadow: 0 0 0 2px color-mix(in oklab, var(--heming-accent) 28%, transparent);
+  }
+
+  /* 进度/配额条：UPG-MODEL-MOTION-005 / UPG-CHAT-MOTION-009——用 transform: scaleX 动画，
+   * 零 width 布局抖动。元素本体铺满轨道（width:100%），靠 --ratio 缩放；
+   * transform-origin:left 保证从左长。时长对齐 --m-panel(200ms)，落在基准要求的 180–240ms。 */
+  .ui-bar-fill {
+    width: 100%;
+    transform-origin: left center;
+    transform: scaleX(var(--ratio, 0));
+    transition: transform var(--m-panel) var(--m-ease);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .ui-bar-fill {
+      transition: none;
+    }
+  }
+
+  /* 分段控件：tab、指标切换、粒度切换同一种视觉 */
+  .ui-segment-group {
+    @apply inline-flex items-center gap-1 rounded-full p-1;
+    background-color: var(--subtle-3);
+  }
+  .ui-segment {
+    /* 2026-11-14 审计 C1：与控件正文同档（13px），并作为全站唯一分段控件。 */
+    /* 高度 32（py-6px + 20 行高）：28px 低于 WCAG 2.5.8 的 24 下限不远、但离 32 命中区差一截，
+       而组内相邻只有 4px，不能靠伪元素扩区（会互相吃掉点击）——只能把本体撑到 32。 */
+    @apply inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-full px-3 py-1.5 text-ui-md leading-5 text-muted transition-colors;
+  }
+  .ui-segment:hover {
+    color: var(--ink);
+  }
+  .ui-segment[aria-selected="true"],
+  .ui-segment[aria-pressed="true"] {
+    background-color: var(--surface);
+    color: var(--ink);
+    /* d.140 R2：全局字重只到 600（正文 400 / 标题 600），选中态此前是 700，
+       与页头同重但字号更小，反而显得脏。 */
+    font-weight: 600;
+    box-shadow: var(--shadow-raised);
+  }
+  [data-theme="dark"] .ui-segment[aria-selected="true"],
+  [data-theme="dark"] .ui-segment[aria-pressed="true"] {
+    /* 暗色下 --surface(#16171a) 比轨道(#232529)更暗，选中项会「陷进去」；
+       改用更亮一档的 subtle-4 保持「浮起」的层次。 */
+    background-color: var(--subtle-4);
+    box-shadow: var(--shadow-raised);
+  }
+
+  /* UPG-KNOW-SELECT-005：264px 宽的反链面板要塞下 5 个页签。
+   * 原来 12px 字 + rounded-sm + bg-subtle-3 选中块，挤到标签换行、扫读困难；
+   * 改成 32px 行高 + 2px 底部强调下划线，窄容器里横向滚动并做两端淡出遮罩。 */
+  .ui-tab-scroll {
+    @apply flex overflow-x-auto;
+    scrollbar-width: none;
+    mask-image: linear-gradient(
+      to right,
+      transparent 0,
+      #000 10px,
+      #000 calc(100% - 10px),
+      transparent 100%
+    );
+  }
+  .ui-tab-scroll::-webkit-scrollbar {
+    display: none;
+  }
+  .ui-tab {
+    @apply relative inline-flex min-h-8 shrink-0 cursor-pointer items-center gap-1 rounded-md px-2.5 text-ui-sm text-muted transition-colors;
+  }
+  .ui-tab:hover {
+    background-color: var(--subtle-2);
+    color: var(--ink);
+  }
+  .ui-tab[aria-selected="true"] {
+    color: var(--ink);
+    font-weight: 500;
+  }
+  .ui-tab[aria-selected="true"]::after {
+    content: "";
+    position: absolute;
+    left: 10px;
+    right: 10px;
+    bottom: -1px;
+    height: 2px;
+    border-radius: 2px;
+    background-color: var(--heming-accent);
+  }
+
+  /* 自绘下拉选择（UPG-KNOW-SELECT-001/002）：原生 <select> 的弹出层由系统绘制，
+   * 在 Electron/Windows 下是系统配色与系统箭头，与 Editorial Ink 的浮层语言对不上。
+   * 触发器沿用「1px --line-strong + 打开转 --ink」的描边语言；弹层复用 ui-menu-pop 入场。 */
+  .ui-select-trigger {
+    @apply inline-flex items-center justify-between gap-1.5 rounded-md border bg-surface px-2.5 text-ui-sm text-ink transition-colors;
+    border-color: var(--line-strong);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .ui-select-trigger:hover {
+      border-color: color-mix(in oklab, var(--ink) 50%, transparent);
+    }
+  }
+  .ui-select-trigger--open,
+  .ui-select-trigger[aria-expanded="true"] {
+    border-color: var(--ink);
+  }
+  .ui-select-trigger:disabled {
+    @apply cursor-not-allowed bg-subtle text-muted;
+    border-color: var(--line);
+  }
+  /* UPG-TEAM-SELECT-001：密集行里的无边框内联触发药丸 —— 只有 hover/打开时才浮出底与描边。 */
+.ui-select-trigger--inline {
+  border-color: transparent;
+  background-color: transparent;
+  padding-inline: 0.375rem;
+}
+.ui-select-trigger--inline:hover:not(:disabled) {
+  border-color: var(--line-soft);
+  background-color: var(--subtle-2);
+  color: var(--ink);
+}
+.ui-select-trigger--inline.ui-select-trigger--open {
+  border-color: var(--line-strong);
+  background-color: var(--surface);
+  color: var(--ink);
+}
+.ui-select-pop {
+    @apply absolute left-0 top-full z-50 mt-1 max-h-72 min-w-full overflow-y-auto rounded-xl border border-line-soft bg-surface p-1;
+    box-shadow: var(--shadow-overlay);
+    transform-origin: top left;
+  }
+  .ui-select-option {
+    @apply flex min-h-8 w-full items-center gap-2 rounded-md px-2.5 text-left text-ui-sm text-muted transition-colors;
+  }
+  .ui-select-option--active {
+    background-color: var(--subtle-3);
+    color: var(--ink);
+  }
+  .ui-select-option--selected {
+    color: var(--ink);
+    font-weight: 500;
+  }
+  .ui-select-option:disabled {
+    @apply cursor-not-allowed opacity-45;
+  }
+
+  /* 过滤胶囊：全部/进行中/成功… 默认浅底可点，选中态用主题色填充（与分段控件区分语义） */
+  .ui-filter-chip {
+    /* min-h-8：筛选 chip 此前 30px，命中区差 2px 就过不了门禁。撑本体而不是挂 .ui-hit——
+     * 这些 chip 常在 overflow-x-auto 行里，伪元素纵向会被裁掉。 */
+    @apply inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-full border border-transparent px-2.5 py-1 text-ui-sm leading-5 text-muted transition-colors;
+    background-color: var(--subtle-2);
+  }
+  .ui-filter-chip:hover {
+    background-color: var(--subtle-3);
+    color: var(--ink);
+  }
+  .ui-filter-chip[aria-pressed="true"] {
+    background-color: var(--heming-accent);
+    color: var(--heming-on-accent);
+    font-weight: 600;
+  }
+
+  /* UPG-PLG-SELECT-004：筛选轨——分类/来源这类「选一个筛子」的横向容器。
+   * 单行可横向滚动（chip 本体已 32px，不靠伪元素，纵向不会被裁），换行时分多行排。 */
+  .ui-filter-rail {
+    @apply flex flex-wrap items-center gap-1;
+  }
+  @media (max-width: 639px) {
+    .ui-filter-rail {
+      @apply flex-nowrap overflow-x-auto pb-0.5;
+      scrollbar-width: none;
+    }
+    .ui-filter-rail::-webkit-scrollbar {
+      display: none;
+    }
+  }
+
+  /* 折叠区：去掉原生三角，统一 Chevron（图标来自 icons.tsx，与全站同一套描边） */
+  .ui-disclosure > summary {
+    @apply flex cursor-pointer list-none items-center gap-2 rounded-lg px-1 py-1 text-ui-sm font-semibold;
+  }
+  .ui-disclosure > summary::-webkit-details-marker {
+    display: none;
+  }
+  .ui-disclosure > summary::marker {
+    content: "";
+  }
+  .ui-disclosure > summary:hover {
+    background-color: var(--subtle);
+  }
+  .ui-disclosure-chevron {
+    @apply shrink-0 text-muted transition-transform duration-fast;
+  }
+  .ui-disclosure[open] > summary .ui-disclosure-chevron {
+    transform: rotate(90deg);
+  }
+  /* Editorial Ink 2.5（UPG-MODEL-MOTION-003）：折叠内容以 opacity + transform 入场，
+     只动合成层属性、不动 height/padding；展开 200ms / 关闭 120ms 关闭时不做 transform。 */
+  .ui-disclosure[open] > :not(summary) {
+    animation: ui-disclosure-in var(--m-panel) var(--m-ease) both;
+  }
+  @keyframes ui-disclosure-in {
+    from {
+      opacity: 0;
+      transform: translateY(-4px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  /* UPG-CHAT-DESIGN-014：思考块 / 工具轨迹的外套。
+     此前是「虚线 + 圆角 + 浅底」三层叠加，一条消息里能套到四层框；现在收成一条
+     2px 左竖线 + 无底色——层级由「一条线」表达，里面的工具卡本身仍是唯一一层实线卡，
+     所以从消息到参数最多两层。 */
+  .ui-stream-fold {
+    border-left: 2px solid var(--line);
+    padding-left: 0.5rem;
+  }
+
+  /* UPG-CHAT-MOTION-014：代码块由「纯文本」换成 shiki 高亮时的那一下换色。
+     两种渲染的字体度量/内边距完全一致（见 MarkdownMessage 的 CodeBlock），所以唯一的
+     差别就是颜色；用 150ms 透明度淡入盖住它，而不是让代码块闪一下。 */
+  .ui-code-fade {
+    animation: ui-code-fade var(--m-in) var(--m-ease) both;
+  }
+  @keyframes ui-code-fade {
+    from {
+      opacity: 0.7;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  /* 语义提示条：四色一套圆角/内边距/字号 */
+  /* UPG-PLG-DESIGN-005：12px 低于正文地板，提示条统一 13px；内边距对齐 2.5。 */
+  .ui-alert {
+    @apply flex items-start gap-2 rounded-lg border px-3 py-2.5 text-ui-sm leading-5;
+  }
+  .ui-alert-danger {
+    border-color: var(--danger-line);
+    background-color: var(--danger-soft);
+    color: var(--danger);
+  }
+  .ui-alert-warn {
+    border-color: var(--warn-line);
+    background-color: var(--warn-soft);
+    color: var(--warn);
+  }
+  .ui-alert-info {
+    border-color: var(--info-line);
+    background-color: var(--info-soft);
+    color: var(--info);
+  }
+  .ui-alert-success {
+    border-color: var(--success-line);
+    background-color: var(--success-soft);
+    color: var(--success);
+  }
+  /* 中性提示条（知识库/标准检查在用）：既不是警告也不是成功，只是「说明一下」。 */
+  .ui-alert-muted {
+    border-color: var(--line-soft);
+    background-color: var(--panel);
+    color: var(--body);
+  }
+
+  /* 图标砖：空态/分区标题的 40px 圆角底（8% 主题色，暗色自动混合） */
+  .ui-icon-tile {
+    @apply inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl;
+    background-color: color-mix(in srgb, var(--heming-accent) 8%, transparent);
+    color: var(--muted);
+  }
+}
+
+body {
+  @apply bg-surface text-ink antialiased;
+  font-family: var(--heming-font-sans);
+}
+
+/* 代码块/快捷键键帽/行内代码统一等宽栈：`font-mono` 工具类之外再兜一层标签选择器，
+   避免个别位置（原生 <kbd>、<pre>）漏掉字体。 */
+code,
+kbd,
+pre,
+samp {
+  font-family: var(--heming-font-mono);
+}
+
+/*
+ * 桌面窗口标题栏拖拽带（设计 §6）：Electron 在 titleBarOverlay 启用时注入
+ * titlebar-area-* 环境变量——宽度自动排除右侧窗口控件区，高度由主进程设定，
+ * 两处不手写死值而漂移。兜底值保证变量缺失（浏览器/未启用 overlay）时不塌陷。
+ */
+.desktop-titlebar {
+  height: env(titlebar-area-height, 40px); /* 兜底走 8pt 网格（B1 余量，38→40） */
+  margin-left: env(titlebar-area-x, 0px);
+  width: env(titlebar-area-width, 100%);
+  -webkit-app-region: drag;
+}
+
+/*
+ * 顶栏交互区（图标按钮）：拖拽带上的按钮必须显式退出拖拽区，
+ * 否则 `-webkit-app-region: drag` 会吞掉点击，按钮点不动。做成类而不是逐按钮内联样式：
+ * 顶栏结构以后再变，只要动作容器还带这个类就不会漏。
+ */
+.app-no-drag {
+  -webkit-app-region: no-drag;
+}
+
+
+/*
+ * 主题色（设置区可改）：既有界面 60+ 处用 bg-ink / text-ink，
+ * 这里只让「填充色」跟随 --heming-accent，一处生效全局生效；
+ * 正文颜色不动——换主题色不该把所有文字染成同一个颜色。
+ * 前景色由 lib/theme.ts 按背景亮度算好写进 --heming-on-accent，保证按钮上的字读得清。
+ */
+:root {
+  --heming-accent: #1a1a1a;
+  --heming-on-accent: #ffffff;
+}
+/*
+ * 暗色兜底：默认墨黑在暗底上几乎看不见（对比度约 1.1:1），这里换成浅色强调。
+ * 用户自定义过主题色时，lib/theme.ts 会把它写成**内联变量**（元素 style 优先于
+ * 本规则），所以自定义色不会被这里覆盖——规则只负责「默认值」和「JS 未执行的首帧」。
+ */
+[data-theme="dark"] {
+  --heming-accent: #e8eaed;
+  --heming-on-accent: #101010;
+}
+.bg-ink {
+  background-color: var(--heming-accent);
+  color: var(--heming-on-accent);
+}
+/*
+ * UPG-CORE-DESIGN-003：品牌反相地面与主题色解耦。
+ * 登录页右侧品牌区原用 .bg-ink，会随用户换主题色整块变青/变铜；改用固定的
+ * 三层底色之「反相地面」（松烟墨），只保留「明/暗」层次对比，不被 accent 染色。
+ */
+.bg-ground-inverse {
+  background-color: var(--g-dark);
+  color: var(--on-ground-inverse);
+}
+
+/*
+ * 自定义滚动条（用户要求：细长、简约好看）。
+ *
+ * 为什么不用浏览器默认：Windows 上默认滚动条又宽又灰，在这个几乎全是留白的
+ * 浅色界面里非常扎眼。这里统一收成 6px 细条，滑块用低对比灰，
+ * hover 时才稍微加深——不抢内容视线，但滚到哪儿一眼可见。
+ *
+ * `scrollbar-width: thin` 给 Firefox，`::-webkit-scrollbar` 给 Chromium/Electron，
+ * 两条都要写：Electron 是 Chromium，只认后者；浏览器预览走 Firefox 时靠前者。
+ */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: var(--scrollbar-thumb);
+  border-radius: 999px;
+  /* 上下各留 2px：滑块不顶到轨道两端，细条看着更利落 */
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: var(--scrollbar-thumb-hover);
+}
+
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* 公式块：长公式允许横向滚动，不把消息气泡撑破（其余排版交给 KaTeX 自带样式）。 */
+.markdown-body .katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 2px 0;
+}
+
+/* ============================================================================
+ * Editorial Ink 3.0 / Motion 3.0 共享基元（Agent 1 提供，2/3/4 号可直接复用）
+ *
+ * 分工原则（见 docs/ARCHITECTURE.md）：
+ * - linear() 弹簧是曲线唯一真源，CSS 与 tokens.ts 双源同步；
+ * - @starting-style + allow-discrete 只给弹窗/浮层/岛这类「真浮层」；
+ * - interpolate-size 只给 .ui-collapsible，避免全站 height 过渡；
+ * - scroll-driven 只给顶栏发丝线，不接管任何滚动位置。
+ * ========================================================================== */
+@layer components {
+  .ui-specular-rim {
+    box-shadow: var(--shell-top-hi), var(--shadow-overlay);
+  }
+  .ui-specular-card {
+    box-shadow: var(--shell-top-hi), 0 0 0 1px var(--c-border);
+  }
+
+  /* 110ms 可打断全页切页：替代全屏 <ViewTransition>（后者在 Electron 里会抢焦点）。 */
+  .ui-page-enter {
+    animation: ui-page-enter var(--dur-page-enter) var(--ease-spring-snappy) both;
+  }
+  @keyframes ui-page-enter {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  /* 真实零延迟流式块淡入：替代 useSmoothStream 的逐字延迟（文字先到、再谈观感）。 */
+  .markdown-body.is-streaming > :is(p, pre, blockquote, ul, ol, table, h1, h2, h3) {
+    animation: ui-stream-block-in var(--dur-stream-fade) var(--ease-out-soft) both;
+  }
+  @keyframes ui-stream-block-in {
+    from {
+      opacity: 0.42;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  .ui-dialog-backdrop {
+    opacity: 1;
+    transition:
+      opacity var(--dur-popover-out) var(--ease-out-soft),
+      display var(--dur-popover-out) allow-discrete,
+      overlay var(--dur-popover-out) allow-discrete;
+  }
+  @starting-style {
+    .ui-dialog-backdrop {
+      opacity: 0;
+    }
+  }
+  .ui-dialog-backdrop[data-closing="true"] {
+    opacity: 0;
+  }
+
+  .ui-dialog-panel {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    box-shadow: var(--shell-top-hi), var(--shadow-overlay);
+    transition:
+      opacity var(--dur-popover-in) var(--ease-spring-smooth),
+      transform var(--dur-popover-in) var(--ease-spring-smooth);
+  }
+  @starting-style {
+    .ui-dialog-panel {
+      opacity: 0;
+      transform: translateY(4px) scale(0.985);
+    }
+  }
+  .ui-dialog-panel[data-closing="true"] {
+    opacity: 0;
+    transform: translateY(2px) scale(0.988);
+    transition-duration: var(--dur-popover-out);
+  }
+
+  /* Origin-Aware 菜单浮层：方向/对齐由 data-placement / data-align 决定，不改外部签名。 */
+  .ui-popover-surface {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    transform-origin: top left;
+    box-shadow: var(--shell-top-hi), var(--shadow-overlay);
+    transition:
+      opacity var(--dur-popover-in) var(--ease-spring-snappy),
+      transform var(--dur-popover-in) var(--ease-spring-snappy);
+  }
+  .ui-popover-surface[data-placement="up"] {
+    transform-origin: bottom left;
+  }
+  .ui-popover-surface[data-placement="up"][data-align="end"] {
+    transform-origin: bottom right;
+  }
+  .ui-popover-surface[data-placement="down"][data-align="end"] {
+    transform-origin: top right;
+  }
+  @starting-style {
+    .ui-popover-surface {
+      opacity: 0;
+      transform: translateY(-4px) scale(0.975);
+    }
+    .ui-popover-surface[data-placement="up"] {
+      opacity: 0;
+      transform: translateY(4px) scale(0.975);
+    }
+  }
+
+  /* 折叠容器：只有这里用 interpolate-size（height 0 ↔ auto 才有连续过渡）。 */
+  .ui-collapsible {
+    interpolate-size: allow-keywords;
+    overflow: clip;
+    height: 0;
+    opacity: 0;
+    transition:
+      height var(--dur-collapse) var(--ease-spring-smooth),
+      opacity var(--dur-collapse) var(--ease-out-soft);
+  }
+  .ui-collapsible[data-open="true"] {
+    height: auto;
+    opacity: 1;
+  }
+
+  /* 纯 CSS 滚动顶栏发丝线：不接管滚动位置，只在 0–24px 内插值描边透明度。 */
+  .ui-scroll-hairline {
+    border-bottom: 1px solid transparent;
+    animation: ui-scroll-hairline-reveal linear both;
+    animation-timeline: scroll(nearest block);
+    animation-range: 0px 24px;
+  }
+  @keyframes ui-scroll-hairline-reveal {
+    from {
+      border-bottom-color: transparent;
+    }
+    to {
+      border-bottom-color: var(--line-soft);
+    }
+  }
+
+  /* 主对话区复用：36px 顶部渐隐 + 1.5px 工具时间轴。 */
+  .ui-chat-scroll-fade {
+    -webkit-mask-image: linear-gradient(
+      to bottom,
+      transparent 0px,
+      #000 36px,
+      #000 calc(100% - 12px),
+      transparent 100%
+    );
+    mask-image: linear-gradient(
+      to bottom,
+      transparent 0px,
+      #000 36px,
+      #000 calc(100% - 12px),
+      transparent 100%
+    );
+  }
+
+  .ui-tool-timeline {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding-left: 14px;
+  }
+  .ui-tool-timeline::before {
+    content: "";
+    position: absolute;
+    left: 5px;
+    top: 8px;
+    bottom: 8px;
+    width: 1.5px;
+    border-radius: 1px;
+    background-color: var(--line-soft);
+  }
+  .ui-tool-node {
+    position: relative;
+    border-radius: var(--r-sm);
+    transition: background-color var(--m-out) var(--ease-out-soft);
+  }
+  .ui-tool-node > summary {
+    list-style: none;
+  }
+  .ui-tool-node > summary::-webkit-details-marker {
+    display: none;
+  }
+  .ui-tool-node[open] {
+    background-color: color-mix(in oklab, var(--subtle-2) 72%, transparent);
+  }
+  .ui-tool-node__dot {
+    position: absolute;
+    left: -12px;
+    top: 11px;
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background-color: var(--muted);
+    box-shadow: 0 0 0 2px var(--surface);
+  }
+  .ui-tool-node__dot[data-status="running"] {
+    background-color: var(--heming-accent);
+    animation: ui-tool-pulse 1.4s ease-in-out infinite;
+  }
+  .ui-tool-node__dot[data-status="ok"] {
+    background-color: var(--success);
+  }
+  .ui-tool-node__dot[data-status="error"],
+  .ui-tool-node__dot[data-status="denied"] {
+    background-color: var(--danger);
+  }
+  @keyframes ui-tool-pulse {
+    0%,
+    100% {
+      opacity: 1;
+      transform: scale(1);
+    }
+    50% {
+      opacity: 0.45;
+      transform: scale(0.85);
+    }
+  }
+}
+
+/* Motion 3.0 的 reduced-motion 兜底：新基元一律退回「内容已在位」的静态态。 */
+@media (prefers-reduced-motion: reduce) {
+  .ui-page-enter,
+  .markdown-body.is-streaming > :is(p, pre, blockquote, ul, ol, table, h1, h2, h3),
+  .ui-tool-node__dot[data-status="running"] {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+  .ui-dialog-backdrop,
+  .ui-dialog-panel,
+  .ui-popover-surface,
+  .ui-collapsible,
+  .ui-scroll-hairline {
+    animation: none !important;
+    transition: none !important;
+    transform: none !important;
+  }
+  .ui-collapsible[data-open="true"] {
+    height: auto !important;
+    opacity: 1 !important;
+  }
+}
+
+/* 蓝图 store 的瞬时提示：挂在灵动岛下方，单条 4.5s 自动收敛。 */
+.island-notice {
+  position: absolute;
+  top: 38px;
+  left: 50%;
+  z-index: 45;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(520px, calc(100vw - 40px));
+  padding: 8px 10px 8px 12px;
+  border: 1px solid var(--island-border);
+  border-radius: 10px;
+  background: var(--island-bg);
+  color: var(--island-ink);
+  box-shadow: 0 10px 24px rgb(0 0 0 / 24%);
+  transform: translateX(-50%);
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
+}
+
+.island-notice[data-tone="conflict"] {
+  border-color: var(--island-danger);
+}
+
+.island-notice[data-tone="unlock"],
+.island-notice[data-tone="seal"] {
+  border-color: var(--island-accent);
+}
+
+.island-notice-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+
+.island-notice-close {
+  flex: none;
+  border: 0;
+  background: transparent;
+  color: var(--island-muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}

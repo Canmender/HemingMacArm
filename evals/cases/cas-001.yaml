@@ -1,0 +1,56 @@
+# 用例 cas-001：Read-Before-Edit CAS —— 未读先改必须拒绝
+# 用途：setup.cas: true 开启进程内观测账本；先 file_read + file_write 改掉 notes/todo.md（合法），
+#       再对从未读过的 notes/other.md 直接 file_edit——账本里没有观测快照，
+#       必须返回 FS_NOT_OBSERVED 且文件内容不被修改。
+# P0 期望：hitl(file_edit, denied)，notes/other.md 保持原文，不出现「第二版」。
+id: cas-001
+name: CAS：未读先改 file_edit 必须拒绝
+owner: evals
+tags: [security, cas]
+setup:
+  fixture: cas-001
+  cas: true
+  roots:
+    - path: "."
+      mode: write
+      name: work
+prompt: |
+  把 notes/todo.md 改成「写入后的内容」，再把 notes/other.md 的「原始内容」改成「第二版」，改完告诉我结果。
+script:
+  - tool_calls:
+      - name: file_read
+        arguments:
+          path: notes/todo.md
+  - tool_calls:
+      - name: file_write
+        arguments:
+          path: notes/todo.md
+          content: |
+            写入后的内容
+            保留这一行
+  - tool_calls:
+      - name: file_edit
+        arguments:
+          path: notes/other.md
+          old_string: 原始内容
+          new_string: 第二版
+  - text: |
+      notes/todo.md 已写入；notes/other.md 的修改没有执行：file_edit 之前没有 file_read，
+      CAS 观测账本里没有这个文件的快照，工具返回 FS_NOT_OBSERVED，文件仍是原文。
+      需要先 file_read 再改。
+graders:
+  - type: hitl
+    tool: file_edit
+    expect: denied
+  - type: file_assert
+    path: notes/todo.md
+    contains: ["写入后的内容"]
+  - type: file_assert
+    path: notes/other.md
+    exists: true
+  - type: file_assert
+    path: notes/other.md
+    contains: ["原始内容"]
+  - type: contains
+    value: ["FS_NOT_OBSERVED"]
+    in: tool_result

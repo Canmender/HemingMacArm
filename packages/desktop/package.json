@@ -1,0 +1,206 @@
+{
+  "name": "@heming/desktop",
+  "version": "420.4.219",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "dev": "electron .",
+    "start": "electron .",
+    "dist": "node ../../scripts/build-desktop-web.mjs && node ../../scripts/build-desktop.mjs --win nsis zip",
+    "build:web": "node ../../scripts/build-desktop-web.mjs",
+    "typecheck": "node --check data-root.js && node --check main.js && node --check window-state.js && node --check secure-origins.js && node --check app-config.js && node --check splash-config.js && node --check splash-lifecycle.js && node --check splash-preload.js && node --check app-protocol.js && node --check title-bar.js && node --check mcp-stdio.js && node --check child-kill.js && node --check app-version.js && node --check auto-update.js && node --check update-helper.js && node --check bundled-runtime.js && node --check local-runtime.js && node --check wiki-fs.js && node --check vault-fs.js && node --check vault-watch.js && node --check chart-fs.js && node --check export-fs.js && node --check notify-bridge.js && node --check local-schedule-engine.js && node --check infohub-bridge.js && node --check http-bridge.js && node --check infohub-engine.js && node --check module-package.js && node --check module-store.js && node --check module-download.js && node --check infohub-engine.js && node --check crash-log.js && node --check csp-report.js && node --check secret-store.js && node --check sessionlog-store.js && node --check shell-run.js && node --check smoke.js && node --check smoke/main.js && node --check island-window.js && node --check island-bridge.js && node --check island-preload.js && node --check screen-capture.js && node --check preload.js && node --check platform/darwin/paths.js && node --check platform/darwin/data-root.js && node --check platform/darwin/shell-env.js && node --check platform/darwin/process-group.js && node --check platform/darwin/island.js && node --check platform/darwin/menu.js && node --check platform/darwin/screen-capture.js && node --check platform/darwin/power-save.js",
+    "test": "node --check data-root.js && node --check main.js && node --check window-state.js && node --check secure-origins.js && node --check app-config.js && node --check splash-config.js && node --check splash-lifecycle.js && node --check splash-preload.js && node --check app-protocol.js && node --check title-bar.js && node --check mcp-stdio.js && node --check child-kill.js && node --check app-version.js && node --check auto-update.js && node --check update-helper.js && node --check bundled-runtime.js && node --check local-runtime.js && node --check wiki-fs.js && node --check vault-fs.js && node --check vault-watch.js && node --check chart-fs.js && node --check export-fs.js && node --check notify-bridge.js && node --check local-schedule-engine.js && node --check infohub-bridge.js && node --check http-bridge.js && node --check infohub-engine.js && node --check crash-log.js && node --check csp-report.js && node --check secret-store.js && node --check sessionlog-store.js && node --check shell-run.js && node --check smoke.js && node --check smoke/main.js && node --check island-window.js && node --check island-bridge.js && node --check island-preload.js && node --check screen-capture.js && node --check preload.js && node --test data-root.test.js && node --test app-protocol.test.js && node --test app-version.test.js && node --test auto-update.test.js && node --test update-helper.test.js && node --test bundled-runtime.test.js && node --test changelog-sync.test.js && node --test chart-fs.test.js && node --test child-kill.test.js && node --test crash-log.test.js && node --test csp-report.test.js && node --test secret-store.test.js && node --test export-fs.test.js && node --test path-guard.test.js && node --test file-fs.test.js && node --test shell-run.test.js && node --test wiki-fs.test.js && node --test vault-fs.test.js && node --test local-schedule-engine.test.js && node --test infohub-bridge.test.js && node --test http-bridge.test.js && node --test infohub-engine.test.js && node --check module-package.js && node --check module-store.js && node --check module-download.js && node --check infohub-engine.js && node --test module-package.test.js && node --test module-store.test.js && node --test module-download.test.js && node --test sessionlog-store.test.js && node --test main.test.js && node --test local-runtime.test.js && node --test mcp-stdio.test.js && node --test notify-bridge.test.js && node --test notify-bridge.stress.test.js && node --test island-window.test.js && node --test island-bridge.test.js && node --test screen-capture.test.js && node --test preload.test.js && node --test secure-origins.test.js && node --test splash-lifecycle.test.js && node --test splash.test.js && node --test title-bar.test.js && node --test version-sync.test.js && node --test window-state.test.js && node --test package-files.test.js && node --test wordmark-drift.test.js && node --test smoke-script.test.js && node --test menu-shell.test.js && node --test quickask-scope.test.js",
+    "smoke": "node smoke.js",
+    "dist:mac": "node ../../scripts/build-desktop.mjs --mac pkg --arm64 --publish never",
+    "dist:mac:arm64": "node ../../scripts/build-desktop.mjs --mac pkg --arm64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "^45.2.1",
+    "electron-builder": "^26.18.0"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  },
+  "build": {
+    "appId": "com.heming.app",
+    "productName": "和鸣",
+    "compression": "normal",
+    "asarUnpack": [
+      "splash.html",
+      "assets/**/*"
+    ],
+    "electronLanguages": [
+      "zh-CN",
+      "en-US"
+    ],
+    "files": [
+      "main.js",
+      "app-config.js",
+      "app-defaults.json",
+      "data-root.js",
+      "window-state.js",
+      "secure-origins.js",
+      "splash-config.js",
+      "splash-lifecycle.js",
+      "app-protocol.js",
+      "quickAsk.js",
+      "quick-ask.html",
+      "island-window.js",
+      "island-bridge.js",
+      "island-preload.js",
+      "screen-capture.js",
+      "island.html",
+      "splash.html",
+      "splash-preload.js",
+      "title-bar.js",
+      "mcp-stdio.js",
+      "child-kill.js",
+      "app-version.js",
+      "auto-update.js",
+      "update-helper.js",
+      "bundled-runtime.js",
+      "local-runtime.js",
+      "wiki-fs.js",
+      "vault-fs.js",
+      "vault-watch.js",
+      "chart-fs.js",
+      "export-fs.js",
+      "path-guard.js",
+      "file-fs.js",
+      "shell-run.js",
+      "csp-report.js",
+      "notify-bridge.js",
+      "local-schedule-engine.js",
+      "infohub-bridge.js",
+      "native-bridge.js",
+      "http-bridge.js",
+      "infohub-engine.js",
+      "module-package.js",
+      "module-store.js",
+      "module-download.js",
+      "crash-log.js",
+      "secret-store.js",
+      "sessionlog-store.js",
+      "preload.js",
+      "platform/darwin/**/*",
+      "resources/official-keys.json",
+      "resources/llm-wiki.md",
+      "assets/**/*",
+      "!assets/*2160p*",
+      "!assets/splash-heming-10s*",
+      "on-demand.js",
+      "ondemand-specs.json",
+      "plugin-package.js",
+      "plugin-tar.js",
+      "plugin-signature.js",
+      "plugin-window.js"
+    ],
+    "afterPack": "./scripts/after-mac-pack.js",
+    "extraResources": [
+      {
+        "from": "web-dist",
+        "to": "web"
+      },
+      {
+        "from": "../native-core/target/aarch64-apple-darwin/release/heming-native",
+        "to": "bin/heming-native"
+      }
+    ],
+    "directories": {
+      "output": "release"
+    },
+    "publish": [
+      {
+        "provider": "generic",
+        "url": "${env.HEMING_UPDATE_URL}"
+      }
+    ],
+    "win": {
+      "target": [
+        "nsis",
+        "zip"
+      ],
+      "artifactName": "和鸣-${env.HEMING_APP_VERSION}-绿色免安装版.${ext}",
+      "icon": "icon.ico",
+      "executableName": "Heming",
+      "extraResources": [
+        {
+          "from": "../native-core/target/release/heming-native.exe",
+          "to": "bin/heming-native.exe"
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": false,
+      "allowToChangeInstallationDirectory": true,
+      "runAfterFinish": true,
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "shortcutName": "和鸣",
+      "artifactName": "和鸣 Setup ${env.HEMING_APP_VERSION}.exe",
+      "uninstallDisplayName": "和鸣 ${env.HEMING_APP_VERSION}",
+      "installerLanguages": [
+        "zh_CN"
+      ],
+      "language": "2052",
+      "differentialPackage": true,
+      "include": "installer.nsh",
+      "installerIcon": "icon.ico",
+      "uninstallerIcon": "icon.ico",
+      "installerHeader": "installerHeader.bmp",
+      "installerSidebar": "installerSidebar.bmp",
+      "uninstallerSidebar": "uninstallerSidebar.bmp"
+    },
+    "mac": {
+      "category": "public.app-category.productivity",
+      "icon": "build/icon.icns",
+      "identity": null,
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "target": [
+        {
+          "target": "dmg",
+          "arch": ["arm64"]
+        },
+        {
+          "target": "zip",
+          "arch": ["arm64"]
+        }
+      ],
+      "artifactName": "和鸣-${env.HEMING_APP_VERSION}-${arch}.${ext}"
+    },
+    "pkg": {
+      "installLocation": "/Applications",
+      "allowAnywhere": false,
+      "allowCurrentUserHome": false,
+      "allowRootDirectory": true,
+      "isRelocatable": false
+    },
+    "dmg": {
+      "title": "和鸣 ${env.HEMING_APP_VERSION}",
+      "backgroundColor": "#f2ede3",
+      "window": {
+        "width": 540,
+        "height": 380
+      },
+      "contents": [
+        {
+          "x": 140,
+          "y": 190,
+          "type": "file"
+        },
+        {
+          "x": 400,
+          "y": 190,
+          "type": "link",
+          "path": "/Applications"
+        }
+      ]
+    }
+  },
+  "hemingVersion": "d.420.4.219.15",
+  "shortVersion": "420.4.219.15",
+  "shortVersionWindows": "420.4.219.15"
+}

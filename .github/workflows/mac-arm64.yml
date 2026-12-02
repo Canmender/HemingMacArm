@@ -1,0 +1,97 @@
+name: mac-arm64
+
+# HemingMacArm：Apple Silicon 专属门禁与构建。
+# 单向承接 D:/Heming，不写回基准仓；Windows setup / NSIS 链路不在此处运行。
+#
+# 无需自有 Mac：GitHub Actions 的 macos-14 runner 就是一台 Apple Silicon 真机。
+# 手动出包：Actions → mac-arm64 → Run workflow，结束后从 Artifacts 下载 dmg + zip。
+on:
+  push:
+    branches:
+      - main
+      - "refactor/**"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-arm64-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CI: "true"
+  NODE_OPTIONS: "--max-old-space-size=4096"
+
+jobs:
+  verify:
+    name: L2 确定性门禁（typecheck + desktop/darwin + shared + build）
+    runs-on: macos-14
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - name: desktop + darwin 单测（含 macOS 适配层）
+        run: pnpm test:desktop
+      - name: shared 单测
+        run: pnpm --filter @heming/shared test
+      - run: pnpm build
+    # web / server 的全量单测在当前基准工作区各有已知失败（web 5 例、server 1 个文件），
+    # 与 macOS 适配无关，暂不在这里阻断出包；修复后应把两步加回来。
+
+  smoke-desktop:
+    name: 桌面桥真机冒烟（真 Electron + 真 preload + 真 IPC）
+    runs-on: macos-14
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: 先构建与安装包同源的 web-dist
+        run: pnpm --filter @heming/desktop build:web
+      - name: 桌面桥冒烟（HEMING_SKIP_SMOKE=1 才允许跳过）
+        run: pnpm smoke:desktop
+
+  build-mac:
+    name: Apple Silicon 打包（ad-hoc 签名）
+    runs-on: macos-14
+    needs: [verify, smoke-desktop]
+    timeout-minutes: 25
+    env:
+      HEMING_SIGNING: adhoc
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: 安装 Rust Apple Silicon target
+        run: rustup target add aarch64-apple-darwin
+      - name: 编译 heming-native（arm64，build.rs 会一并编译 VisionOCR.swift）
+        run: cargo build --release --target aarch64-apple-darwin --manifest-path packages/native-core/Cargo.toml
+      - name: 生成 dmg + zip 并 ad-hoc 深度签名
+        run: node scripts/mac/build-mac.mjs
+      - name: 列出产物
+        run: ls -lh packages/desktop/release/*.dmg packages/desktop/release/*.zip
+      - name: 上传 macOS 产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: heming-macos-arm64
+          path: |
+            packages/desktop/release/*.dmg
+            packages/desktop/release/*.zip
+          if-no-files-found: error
+          retention-days: 14

@@ -1,0 +1,852 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>和鸣 · 灵动岛</title>
+  <style>
+    /* 桌面悬浮岛（形态 B）：自包含最小页面，只消费主进程推来的脱敏快照。
+       固定 460×360 透明画布由主进程创建；形变只发生在这块画布内部（文档 §7.4）。 */
+    * { box-sizing: border-box; }
+    html, body {
+      height: 100%;
+      margin: 0;
+      background: transparent;
+      overflow: hidden;
+      font-family: "Instrument Sans", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+      -webkit-user-select: none;
+      user-select: none;
+      cursor: default;
+    }
+    :root {
+      --island-bg: rgb(18 19 22 / 0.94);
+      --island-surface-sub: #1c1e23;
+      --island-ink: #f7f6f2;
+      --island-muted: #9aa0a8;
+      --island-border: rgb(255 255 255 / 0.10);
+      --island-top-hi: rgb(255 255 255 / 0.08);
+      --island-accent: #e0785f;
+      --island-danger: #ff8a80;
+      --island-danger-soft: #2a1a1a;
+      --island-ok: #6bd08a;
+      --island-warn: #f0b24a;
+      --island-seal: #e0785f;
+      --island-seal-ink: #17100e;
+      --island-shadow: 0 16px 40px rgb(0 0 0 / 0.45);
+      --ease-enter: cubic-bezier(0.22, 1, 0.36, 1);
+      --ease-exit: cubic-bezier(0.2, 0.8, 0.2, 1);
+      --font-mono: ui-monospace, SFMono-Regular, Consolas, monospace;
+    }
+    .island {
+      position: absolute;
+      top: 10px;
+      left: 50%;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      height: 34px;
+      max-height: 34px;
+      padding: 0 12px;
+      border: 1px solid var(--island-border);
+      border-radius: 999px;
+      background: var(--island-bg);
+      box-shadow: inset 0 1px 0 var(--island-top-hi);
+      color: var(--island-ink);
+      transform: translateX(-50%);
+      transition: width 240ms var(--ease-enter), max-height 240ms var(--ease-enter), border-radius 240ms var(--ease-enter);
+      -webkit-app-region: no-drag;
+    }
+    .island[hidden] { display: none; }
+    .island.hint { border-color: rgb(247 246 242 / 0.22); }
+    .island.dormant { min-width: 184px; cursor: pointer; }
+    .island.dormant:hover { border-color: rgb(247 246 242 / 0.24); }
+    .island.is-expanded {
+      top: 10px;
+      width: min(400px, calc(100vw - 24px));
+      height: auto;
+      max-height: 320px;
+      align-items: stretch;
+      flex-direction: column;
+      gap: 0;
+      padding: 12px 14px 14px;
+      border-radius: 20px;
+      box-shadow: var(--island-shadow);
+      transition: width 240ms var(--ease-enter), max-height 240ms var(--ease-enter), border-radius 240ms var(--ease-enter);
+    }
+    .pill-main { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--island-accent); }
+    .dot.danger { background: var(--island-danger); }
+    .dot.warn { background: var(--island-warn); }
+    .dot.ok { background: var(--island-ok); }
+    .spin {
+      flex: none; width: 12px; height: 12px; border-radius: 50%;
+      border: 1.5px solid rgb(255 255 255 / 0.18);
+      border-top-color: var(--island-accent);
+      animation: spin 700ms linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 500; }
+    .trailing { flex: none; color: var(--island-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+    .queued { flex: none; color: var(--island-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+    .secondary {
+      flex: none; display: inline-flex; align-items: center; justify-content: center;
+      width: 20px; height: 20px; border-radius: 50%;
+      background: var(--island-surface-sub);
+    }
+    .secondary .dot { width: 5px; height: 5px; }
+    .panel-head { display: flex; align-items: baseline; gap: 8px; }
+    .kind {
+      flex: none; padding: 1px 6px; border: 1px solid rgb(224 120 95 / 0.5); border-radius: 999px;
+      color: var(--island-accent); font-size: 11px; line-height: 1.5;
+    }
+    .title { flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 500; }
+    .close {
+      flex: none; min-width: 44px; height: 28px; padding: 0 8px;
+      border: 1px solid transparent; border-radius: 8px; background: transparent;
+      color: var(--island-muted); font-size: 12px; cursor: pointer;
+    }
+    .close:hover { background: var(--island-surface-sub); color: var(--island-ink); }
+    .panel-body { margin-top: 8px; overflow-y: auto; max-height: 240px; }
+    .meta { margin: 0 0 6px; color: var(--island-muted); font-size: 12px; }
+    .note { margin: 8px 0 0; color: var(--island-muted); font-size: 12px; }
+    .note.warn { color: var(--island-warn); }
+    .meta-list { margin: 0 0 6px; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; color: var(--island-ink); font-size: 12px; }
+    .calls { margin: 6px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
+    .call { display: flex; align-items: flex-start; gap: 6px; font-size: 12px; }
+    .call input { flex: none; width: 16px; height: 16px; margin: 1px 0 0; accent-color: var(--island-seal); }
+    .risk { flex: none; padding: 0 6px; border-radius: 999px; background: var(--island-surface-sub); color: var(--island-muted); font-size: 11px; }
+    .risk.write { color: var(--island-warn); }
+    .risk.danger { color: var(--island-danger); background: var(--island-danger-soft); }
+    .call-name { color: var(--island-ink); }
+    .call-summary { color: var(--island-muted); }
+    .diff { margin: 8px 0 0; padding: 6px 8px; border-radius: 8px; background: var(--island-surface-sub); font-family: var(--font-mono); font-size: 12px; }
+    .diff-path { margin: 0 0 4px; color: var(--island-muted); word-break: break-all; }
+    .diff-line { margin: 0; white-space: pre-wrap; }
+    .diff-add { color: var(--island-ok); }
+    .diff-del { color: var(--island-danger); }
+    .diff-ctx { color: var(--island-muted); }
+    .paths { margin: 6px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
+    .path-row { display: flex; align-items: center; gap: 8px; }
+    .path-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: 12px; color: var(--island-ink); }
+    .models { margin: 6px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
+    .model-option {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      min-height: 36px; padding: 0 8px 0 10px; border: 1px solid transparent; border-radius: 8px;
+      background: transparent; color: var(--island-ink); font-size: 13px; text-align: left; cursor: pointer;
+    }
+    .model-option:hover { background: var(--island-surface-sub); }
+    .model-option.checked { border-left: 2px solid var(--island-seal); background: var(--island-surface-sub); }
+    .model-hint { color: var(--island-muted); font-family: var(--font-mono); font-size: 12px; }
+    .panel-foot { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+    .btn {
+      height: 32px; padding: 0 12px; border: 1px solid var(--island-border); border-radius: 8px;
+      background: transparent; color: var(--island-ink); font-size: 12px; cursor: pointer;
+    }
+    .btn:hover { background: var(--island-surface-sub); }
+    .btn.primary { border-color: transparent; background: var(--island-seal); color: var(--island-seal-ink); font-weight: 500; }
+    .btn.primary:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn.ghost { border-color: transparent; color: var(--island-muted); }
+    .btn.ghost:hover { color: var(--island-ink); }
+    .btn.small { height: 26px; padding: 0 8px; }
+    @media (prefers-reduced-motion: reduce) {
+      .island { transition: none !important; }
+      .spin { animation: none !important; border-top-color: var(--island-accent); }
+    }
+      .quick-card-row {
+        display: flex;
+        gap: 6px;
+        margin-top: 8px;
+      }
+      .quick-card-input {
+        flex: 1;
+        min-width: 0;
+        height: 30px;
+        padding: 0 10px;
+        border: 1px solid var(--island-border);
+        border-radius: 10px;
+        background: var(--island-surface-sub);
+        color: var(--island-ink);
+        font-size: 12px;
+        outline: none;
+      }
+      .quick-card-input:focus {
+        border-color: var(--island-accent);
+      }
+      .island.dormant.is-drop-over {
+        border-color: var(--island-accent);
+      }
+      .capture-btn {
+        flex: none;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 24px;
+        height: 24px;
+        margin-right: -4px;
+        padding: 0;
+        border: 1px solid rgb(255 255 255 / 0.14);
+        border-radius: 999px;
+        background: rgb(255 255 255 / 0.06);
+        color: var(--island-ink);
+        cursor: pointer;
+        transition: background 140ms ease, border-color 140ms ease, color 140ms ease, transform 120ms ease;
+      }
+      .capture-btn:hover {
+        background: rgb(224 120 95 / 0.22);
+        border-color: var(--island-accent);
+        color: var(--island-accent);
+      }
+      .capture-btn:active {
+        transform: scale(0.92);
+      }
+      .capture-btn.is-busy {
+        pointer-events: none;
+        opacity: 0.85;
+        border-color: var(--island-accent);
+      }
+      .island.is-capturing {
+        border-color: var(--island-accent);
+        box-shadow: 0 0 0 2px rgb(224 120 95 / 0.35), 0 10px 28px rgb(0 0 0 / 0.45);
+        animation: islandCapturePulse 1.1s ease-in-out infinite;
+      }
+      @keyframes islandCapturePulse {
+        0%, 100% { box-shadow: 0 0 0 1.5px rgb(224 120 95 / 0.28), 0 10px 28px rgb(0 0 0 / 0.42); }
+        50% { box-shadow: 0 0 0 4px rgb(224 120 95 / 0.48), 0 12px 32px rgb(224 120 95 / 0.25); }
+      }
+      .card-title { margin: 0 0 6px; font-size: 13.5px; font-weight: 500; color: var(--island-ink); line-height: 1.45; }
+  </style>
+</head>
+<body>
+  <div id="island" class="island" role="group" aria-label="和鸣灵动岛" hidden></div>
+  <script>
+    (function () {
+      "use strict";
+      var bridge = window.__heming_islandUI || null;
+      var root = document.getElementById("island");
+      var snapshot = null;
+      var expanded = false;
+      var checked = new Set();
+      var focusKey = null;
+      var hoverTimer = 0;
+      var interactive = false;
+
+      var DENY_REASON = "用户在灵动岛拒绝了这项操作";
+      var KIND_LABEL = {
+        hitl: "待审批",
+        team: "团队",
+        "model-alert": "模型",
+        "turn-progress": "执行中",
+        "turn-undo": "可撤回",
+        "context-warn": "上下文",
+        "job-ready": "后台",
+        "team-conflict": "撞车",
+        "work-unlocked": "已解锁",
+        "work-submitted": "待落印",
+        "friend-signal": "好友",
+      };
+
+      function esc(text) {
+        return String(text == null ? "" : text)
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
+      function setInteractive(next) {
+        if (bridge && typeof bridge.setInteractive === "function") bridge.setInteractive(next === true);
+        interactive = next === true;
+      }
+
+      function sendAction(action) {
+        if (bridge && typeof bridge.sendAction === "function") bridge.sendAction(action);
+      }
+
+      function activity() {
+        return snapshot && snapshot.primary ? snapshot.primary : null;
+      }
+
+      var dormantExpanded = false;
+      var capturing = false;
+      var CAPTURE_ICON_SVG =
+        '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+        '<path d="M2.5 5.5V4a1.5 1.5 0 0 1 1.5-1.5h1.5M10.5 2.5H12A1.5 1.5 0 0 1 13.5 4v1.5M13.5 10.5V12a1.5 1.5 0 0 1-1.5 1.5h-1.5M5.5 13.5H4A1.5 1.5 0 0 1 2.5 12v-1.5"/>' +
+        '<circle cx="8" cy="8" r="2.2"/>' +
+        "</svg>";
+
+      function captureButtonHtml() {
+        return (
+          '<button type="button" class="capture-btn' + (capturing ? " is-busy" : "") + '" data-act="screen-capture" ' +
+          'title="快速截屏识屏：自动解析是否建卡或填入日程" aria-label="快速截屏识屏">' +
+          (capturing ? '<span class="spin" aria-hidden="true"></span>' : CAPTURE_ICON_SVG) +
+          "</button>"
+        );
+      }
+
+      function renderDormant() {
+        if (dormantExpanded) {
+          root.className = "island is-expanded";
+          root.setAttribute("data-presentation", "expanded");
+          root.removeAttribute("data-act");
+          root.setAttribute("role", "dialog");
+          root.setAttribute("aria-label", "个人看板（默认）快速记卡");
+          root.innerHTML =
+            '<div class="panel-head">' +
+            '<span class="kind">个人看板（默认）</span>' +
+            '<p class="title">桌面常驻 · 快捷存卡</p>' +
+            '<button type="button" class="close" data-act="collapse-dormant" aria-label="收起">收起</button>' +
+            "</div>" +
+            '<div class="panel-body">' +
+            '<p class="meta">输入一句话回车直存，或把文字/文件拖到这里</p>' +
+            '<div class="quick-card-row">' +
+            '<input type="text" class="quick-card-input" id="quickCardInput" placeholder="记下一张卡片…" />' +
+            '<button type="button" class="btn primary" data-act="submit-quick-card">存卡</button>' +
+            "</div></div>" +
+            '<div class="panel-foot" style="margin-top:10px;display:flex;gap:8px;justify-content:space-between;">' +
+            '<button type="button" class="btn" data-act="screen-capture">截屏识屏</button>' +
+            '<button type="button" class="btn" data-act="open-blueprint">打开主工作台</button>' +
+            "</div>";
+          return;
+        }
+        if (capturing) {
+          root.className = "island dormant is-capturing";
+          root.innerHTML =
+            '<span class="spin" aria-hidden="true"></span>' +
+            '<span class="label">已截屏 · 正在解析屏幕…</span>';
+          root.setAttribute("data-presentation", "compact");
+          root.removeAttribute("data-act");
+          root.setAttribute("aria-label", "已截屏，正在解析屏幕内容");
+          return;
+        }
+        root.className = "island dormant";
+        root.innerHTML =
+          '<span class="dot ok" aria-hidden="true"></span>' +
+          '<span class="label">个人看板（默认）</span>' +
+          '<span class="trailing">+ 记卡</span>' +
+          captureButtonHtml();
+        root.setAttribute("data-presentation", "dormant");
+        root.setAttribute("data-act", "expand-dormant");
+        root.setAttribute("aria-label", "和鸣灵动岛，个人看板（默认）。点击快速记卡，右侧按钮快速截屏识屏");
+        root.setAttribute("role", "button");
+        root.setAttribute("tabindex", "0");
+      }
+
+      function renderPill(activity) {
+        var tone = activity.tone || "accent";
+        var indicator = activity.kind === "turn-progress"
+          ? '<span class="spin" aria-hidden="true"></span>'
+          : '<span class="dot ' + esc(tone) + '" aria-hidden="true"></span>';
+        var queued = snapshot.queuedCount > 0 ? '<span class="queued">+' + esc(snapshot.queuedCount) + "</span>" : "";
+        var secondary = snapshot.secondary
+          ? '<span class="secondary" aria-hidden="true"><span class="dot ' + esc(snapshot.secondary.tone || "accent") + '"></span></span>'
+          : "";
+        root.className = "island" + (hoverTimer === -1 ? " hint" : "");
+        root.innerHTML =
+          '<span class="pill-main">' + indicator +
+          '<span class="label">' + esc(activity.label) + "</span>" +
+          (activity.trailing ? '<span class="trailing">' + esc(activity.trailing) + "</span>" : "") +
+          queued +
+          "</span>" + secondary + captureButtonHtml();
+        root.setAttribute("data-presentation", "compact");
+        root.setAttribute("aria-label", activity.label + "。点击展开灵动岛，右侧按钮快速截屏识屏");
+        root.setAttribute("role", "button");
+        root.setAttribute("tabindex", "0");
+      }
+
+      function hitlVerdicts(activity, allowAll) {
+        var verdicts = [];
+        for (var i = 0; i < activity.hitl.calls.length; i += 1) {
+          var call = activity.hitl.calls[i];
+          var allow = allowAll || checked.has(call.callId);
+          verdicts.push(allow ? { callId: call.callId, decision: "allow" } : { callId: call.callId, decision: "deny", reason: DENY_REASON });
+        }
+        return verdicts;
+      }
+
+      function renderHitl(activity) {
+        var calls = activity.hitl.calls;
+        var blocking = snapshot.mainModalBlocking === true;
+        var html = '<p class="meta">来自会话「' + esc(activity.conversationId ? activity.conversationId : "当前会话") + "」</p>";
+        html += '<ul class="calls">';
+        for (var i = 0; i < calls.length; i += 1) {
+          var call = calls[i];
+          var risk = call.risk === "write" ? "write" : call.risk === "danger" ? "danger" : "";
+          html += '<li class="call">' +
+            (calls.length > 1 ? '<input type="checkbox" data-call="' + esc(call.callId) + '"' + (checked.has(call.callId) ? " checked" : "") + ' aria-label="允许 ' + esc(call.name) + '">' : '<span class="risk ' + risk + '">' + (call.risk === "danger" ? "危险" : call.risk === "write" ? "写入" : "读取") + "</span>") +
+            '<span class="call-name">' + esc(call.name) + "</span>" +
+            (call.summary ? '<span class="call-summary">' + esc(call.summary) + "</span>" : "") +
+            "</li>";
+        }
+        html += "</ul>";
+        if (activity.hitl.diff) {
+          html += '<div class="diff"><p class="diff-path">' + esc(activity.hitl.diff.path) + "</p>";
+          for (var j = 0; j < activity.hitl.diff.lines.length; j += 1) {
+            var line = activity.hitl.diff.lines[j];
+            var cls = line.sign === "+" ? "diff-add" : line.sign === "-" ? "diff-del" : "diff-ctx";
+            html += '<p class="diff-line ' + cls + '">' + esc(line.sign + line.text) + "</p>";
+          }
+          html += "</div>";
+        }
+        if (blocking) {
+          html += '<p class="note warn">待审批（' + calls.length + '）· 已在下方的审批弹窗中处理，这里不再重复裁决。</p>';
+        } else if (calls.length === 1) {
+          // 单条：主操作是「允许执行」，但安全键仍是「全部拒绝」且默认聚焦在它上面。
+          html += '<div class="panel-foot">' +
+            '<button type="button" class="btn primary" data-act="allow">允许执行</button>' +
+            '<button type="button" class="btn ghost" data-act="deny-all" data-focus="deny">全部拒绝</button></div>';
+        } else {
+          var allowLabel = checked.size > 0 ? "允许所选（" + checked.size + "）" : "勾选要允许的项";
+          html += '<div class="panel-foot">' +
+            '<button type="button" class="btn primary" data-act="allow"' + (checked.size === 0 ? " disabled" : "") + ">" + allowLabel + "</button>" +
+            '<button type="button" class="btn ghost" data-act="deny-all" data-focus="deny">全部拒绝</button></div>';
+        }
+        if (activity.note) html += '<p class="note">' + esc(activity.note) + "</p>";
+        return html;
+      }
+
+      function renderUndo(activity) {
+        var html = "";
+        if (activity.note) html += '<p class="note">' + esc(activity.note) + "</p>";
+        html += '<ul class="paths">';
+        for (var i = 0; i < activity.undo.paths.length; i += 1) {
+          var path = activity.undo.paths[i];
+          var name = path.split(/[\\/]/).pop();
+          html += '<li class="path-row"><span class="path-name" title="' + esc(path) + '">' + esc(name) + "</span>" +
+            '<button type="button" class="btn ghost small" data-act="undo-one" data-path="' + esc(path) + '" aria-label="撤回 ' + esc(name) + '">撤回</button></li>';
+        }
+        html += "</ul>";
+        html += '<div class="panel-foot"><button type="button" class="btn primary" data-act="undo-all">全部撤回（' + activity.undo.paths.length + "）</button></div>";
+        return html;
+      }
+
+      function renderModel(activity) {
+        var html = '<p class="meta">' + esc(activity.label) + "</p>";
+        html += '<ul class="models">';
+        for (var i = 0; i < activity.model.choices.length; i += 1) {
+          var choice = activity.model.choices[i];
+          var isChecked = activity.model.boundId === choice.id;
+          html += '<li><button type="button" class="model-option' + (isChecked ? " checked" : "") + '" data-act="pick-model" data-profile="' + esc(choice.id) + '" aria-checked="' + isChecked + '" role="radio">' +
+            '<span class="model-name">' + esc(choice.label) + "</span>" +
+            (choice.hint ? '<span class="model-hint">' + esc(choice.hint) + "</span>" : "") +
+            "</button></li>";
+        }
+        html += "</ul>";
+        return html;
+      }
+
+      function renderGeneric(activity) {
+        var html = "";
+        if (activity.title) html += '<p class="card-title">' + esc(activity.title) + "</p>";
+        if (activity.meta && activity.meta.length) {
+          html += '<ul class="meta-list">';
+          for (var i = 0; i < activity.meta.length; i += 1) {
+            html += "<li>" + esc(activity.meta[i]) + "</li>";
+          }
+          html += "</ul>";
+        }
+        if (activity.note) html += '<p class="note">' + esc(activity.note) + "</p>";
+        return html;
+      }
+
+      /** 撞车：同一条路径上的两个人，桌面只给「回桌处理」或「就地分列」。 */
+      function renderConflict(activity) {
+        var conflict = activity.conflict;
+        var html = '<p class="meta">同一条路径被两个人同时改</p>';
+        html += '<p class="card-title mono">' + esc(conflict.filePath) + "</p>";
+        if (conflict.actors && conflict.actors.length) {
+          html += '<ul class="meta-list">';
+          for (var i = 0; i < conflict.actors.length; i += 1) {
+            html += "<li>" + esc(conflict.actors[i]) + "</li>";
+          }
+          html += "</ul>";
+        }
+        if (activity.note) html += '<p class="note">' + esc(activity.note) + "</p>";
+        return html;
+      }
+
+      /** 外部交付：谁把活交回来了，等着落印。 */
+      function renderDelivery(activity) {
+        var delivery = activity.delivery;
+        var html = '<p class="meta">外部编辑器交回了交付</p>';
+        html += '<p class="card-title">' + esc(delivery.nodeCode) + " · " + esc(activity.title || "等你落印") + "</p>";
+        html += '<ul class="meta-list">';
+        html += "<li>交付人：" + esc(delivery.actorName) + "</li>";
+        if (delivery.platform) html += "<li>来源：" + esc(delivery.platform) + "</li>";
+        html += "</ul>";
+        if (activity.note) html += '<p class="note">' + esc(activity.note) + "</p>";
+        return html;
+      }
+
+      /** 好友信号：只提醒一次，不在这里展开社交。 */
+      function renderFriend(activity) {
+        var friend = activity.friend;
+        var html = '<p class="meta">' + esc(friend.kind === "request" ? "收到好友申请" : "好友关系已通过") + "</p>";
+        html += '<p class="card-title">' + esc(friend.fromDisplayName) + "</p>";
+        if (activity.note) html += '<p class="note">' + esc(activity.note) + "</p>";
+        return html;
+      }
+
+      function renderExpanded(activity) {
+        var body;
+        if (activity.kind === "hitl" && activity.hitl) body = renderHitl(activity);
+        else if (activity.kind === "turn-undo" && activity.undo) body = renderUndo(activity);
+        else if (activity.kind === "model-alert" && activity.model) body = renderModel(activity);
+        else if (activity.kind === "team-conflict" && activity.conflict) body = renderConflict(activity);
+        else if (activity.kind === "work-submitted" && activity.delivery) body = renderDelivery(activity);
+        else if (activity.kind === "friend-signal" && activity.friend) body = renderFriend(activity);
+        else body = renderGeneric(activity);
+
+        var isScreenCapture = activity.conversationId === "screen-capture";
+        var foot = '<div class="panel-foot">';
+        if (isScreenCapture) {
+          foot += '<button type="button" class="btn primary" data-act="open-blueprint">打开主工作台</button>';
+        } else if (activity.conversationId) {
+          foot += '<button type="button" class="btn primary" data-act="open">打开会话</button>';
+        }
+        if (activity.kind === "team" && activity.team && activity.team.taskId) {
+          foot += '<button type="button" class="btn" data-act="open-team">直达团队看板</button>';
+        }
+        if (activity.kind === "team-conflict" && activity.conflict) {
+          // 有仓库卡就就地分列，没有就回桌当面处理——不在桌面窗里假装能解决。
+          foot += activity.conflict.nodeId
+            ? '<button type="button" class="btn primary" data-act="split">✂ 分列工作树</button>'
+            : '<button type="button" class="btn primary" data-act="open-blueprint">回共创桌处理</button>';
+        }
+        if (activity.kind === "work-submitted" && activity.delivery) {
+          if (activity.delivery.nodeId) foot += '<button type="button" class="btn primary" data-act="seal">落印验收</button>';
+          foot += '<button type="button" class="btn" data-act="open-node">看这张卡</button>';
+        }
+        if (activity.kind === "work-unlocked") {
+          foot += '<button type="button" class="btn primary" data-act="open-blueprint">回共创桌</button>';
+        }
+        if (activity.kind === "friend-signal") {
+          foot += '<button type="button" class="btn primary" data-act="open-board">打开团队看板</button>';
+        }
+        foot += '<button type="button" class="btn ghost" data-act="dismiss">' + (activity.kind === "hitl" ? "稍后处理" : "知道了") + "</button></div>";
+
+        var kindBadge = isScreenCapture ? "截屏识屏" : (KIND_LABEL[activity.kind] || "灵动岛");
+        root.className = "island is-expanded";
+        root.setAttribute("data-presentation", "expanded");
+        root.setAttribute("role", "dialog");
+        root.setAttribute("aria-label", kindBadge + " · " + activity.label);
+        root.setAttribute("tabindex", "-1");
+        root.innerHTML =
+          '<div class="panel-head">' +
+          '<span class="kind">' + esc(kindBadge) + "</span>" +
+          '<p class="title">' + esc(activity.label) + "</p>" +
+          '<button type="button" class="close" data-act="collapse" aria-label="收起灵动岛">收起</button>' +
+          "</div>" +
+          '<div class="panel-body">' + body + "</div>" + foot;
+      }
+
+      function restoreFocus() {
+        if (!focusKey) return;
+        var el = root.querySelector('[data-focus="' + focusKey + '"]');
+        if (!el) el = root.querySelector('[data-act="' + focusKey + '"]');
+        if (!el) el = root.querySelector('[data-call="' + focusKey + '"]');
+        if (el && typeof el.focus === "function") el.focus();
+      }
+
+      function render() {
+        var current = activity();
+        if (!current) {
+          expanded = false;
+          root.hidden = false;
+          renderDormant();
+          return;
+        }
+        root.removeAttribute("data-act");
+        var active = document.activeElement;
+        focusKey = active && active !== document.body && root.contains(active)
+          ? (active.getAttribute("data-focus") || active.getAttribute("data-act") || active.getAttribute("data-call") || null)
+          : null;
+        root.hidden = false;
+        if (expanded) renderExpanded(current);
+        else renderPill(current);
+        restoreFocus();
+      }
+
+      function collapse() {
+        expanded = false;
+        checked.clear();
+        render();
+        setInteractive(false);
+      }
+
+      function expand() {
+        if (!activity()) return;
+        expanded = true;
+        if (bridge && typeof bridge.requestFocus === "function") bridge.requestFocus();
+        render();
+        setInteractive(true);
+        var deny = root.querySelector('[data-focus="deny"]');
+        if (deny && typeof deny.focus === "function") deny.focus();
+      }
+
+      root.addEventListener("click", function (event) {
+        var target = event.target;
+        if (!target || !target.closest) return;
+        var btn = target.closest("[data-act]");
+        var act = btn ? btn.getAttribute("data-act") : null;
+        var current = activity();
+        if (!act) {
+          if (!expanded && current) expand();
+          return;
+        }
+        if (act === "collapse") { collapse(); return; }
+        if (act === "screen-capture") {
+          event.stopPropagation();
+          if (capturing) return;
+          capturing = true;
+          dormantExpanded = false;
+          expanded = false;
+          render();
+          setInteractive(false);
+          sendAction({ type: "island:screen-capture" });
+          window.setTimeout(function () {
+            if (capturing) {
+              capturing = false;
+              render();
+            }
+          }, 8000);
+          return;
+        }
+        if (act === "expand-dormant") {
+          dormantExpanded = true;
+          if (bridge && typeof bridge.requestFocus === "function") bridge.requestFocus();
+          render();
+          setInteractive(true);
+          var qInput = document.getElementById("quickCardInput");
+          if (qInput && typeof qInput.focus === "function") qInput.focus();
+          return;
+        }
+        if (act === "collapse-dormant") {
+          dormantExpanded = false;
+          render();
+          setInteractive(false);
+          return;
+        }
+        if (act === "submit-quick-card") {
+          var inputEl = document.getElementById("quickCardInput");
+          var title = inputEl && inputEl.value ? inputEl.value.trim() : "";
+          if (title) {
+            sendAction({ type: "quick-add-card", title: title });
+            inputEl.value = "";
+            dormantExpanded = false;
+            render();
+            setInteractive(false);
+          }
+          return;
+        }
+        if (act === "dismiss") {
+          if (!current) return;
+          sendAction({ type: "island:dismiss", activityId: current.id });
+          collapse();
+          return;
+        }
+        if (act === "open") {
+          if (current && current.conversationId) sendAction({ type: "nav:open-conversation", conversationId: current.conversationId });
+          collapse();
+          return;
+        }
+        if (act === "open-team") {
+          sendAction({ type: "nav:open-team", taskId: current && current.team && current.team.taskId });
+          collapse();
+          return;
+        }
+        if (act === "open-blueprint") {
+          sendAction({ type: "nav:open-blueprint" });
+          collapse();
+          return;
+        }
+        if (act === "open-board") {
+          sendAction({ type: "nav:open-board" });
+          collapse();
+          return;
+        }
+        if (act === "open-node") {
+          if (!current || !current.delivery) return;
+          var nodeId = current.delivery.nodeId;
+          sendAction(nodeId ? { type: "nav:open-blueprint", nodeId: nodeId } : { type: "nav:open-blueprint" });
+          collapse();
+          return;
+        }
+        if (act === "seal") {
+          if (current && current.delivery && current.delivery.nodeId) {
+            sendAction({ type: "blueprint:seal", nodeId: current.delivery.nodeId });
+            collapse();
+          }
+          return;
+        }
+        if (act === "split") {
+          if (current && current.conflict && current.conflict.nodeId) {
+            sendAction({
+              type: "radar:split-worktree",
+              nodeId: current.conflict.nodeId,
+              filePath: current.conflict.filePath,
+            });
+            collapse();
+          }
+          return;
+        }
+        if (act === "undo-all") {
+          if (current && current.undo) {
+            sendAction({ type: "turn:undo-all", paths: current.undo.paths, conversationId: current.conversationId });
+          }
+          return;
+        }
+        if (act === "undo-one") {
+          if (current) {
+            sendAction({ type: "turn:undo-one", path: btn.getAttribute("data-path"), conversationId: current.conversationId });
+          }
+          return;
+        }
+        if (act === "pick-model") {
+          if (current) {
+            sendAction({ type: "model:switch", profileId: btn.getAttribute("data-profile"), agentId: current.model && current.model.agentId });
+          }
+          return;
+        }
+        if (act === "deny-all") {
+          if (current && current.hitl) {
+            sendAction({ type: "hitl:decide", requestId: current.hitl.requestId, verdicts: hitlVerdicts(current, false) });
+            collapse();
+          }
+          return;
+        }
+        if (act === "allow") {
+          if (!current || !current.hitl) return;
+          // 单条时「允许执行」= 放行该条；多条时只放行用户勾选的项（未勾选一律 deny）。
+          sendAction({ type: "hitl:decide", requestId: current.hitl.requestId, verdicts: hitlVerdicts(current, current.hitl.calls.length === 1) });
+          collapse();
+        }
+      });
+
+      // 胶囊本身是 role=button：键盘 Enter/Space 也应当能展开（不能只支持鼠标）。
+      root.addEventListener("keydown", function (event) {
+        if (expanded) return;
+        if (event.key === "Enter" || event.key === " " || event.key === "Spacebar") {
+          event.preventDefault();
+          if (!activity()) sendAction({ type: "nav:open-blueprint" });
+          else expand();
+        }
+      });
+
+      root.addEventListener("change", function (event) {
+        var input = event.target;
+        if (!input || !input.getAttribute) return;
+        var callId = input.getAttribute("data-call");
+        if (!callId) return;
+        if (input.checked) checked.add(callId);
+        else checked.delete(callId);
+        render();
+      });
+
+      root.addEventListener("pointerenter", function () {
+        if (hoverTimer === 0) {
+          hoverTimer = window.setTimeout(function () {
+            hoverTimer = -1;
+            if (!expanded) {
+              root.classList.add("hint");
+            }
+          }, 280);
+        }
+        setInteractive(true);
+      });
+
+      root.addEventListener("pointerleave", function () {
+        if (hoverTimer > 0) {
+          window.clearTimeout(hoverTimer);
+          hoverTimer = 0;
+        }
+        hoverTimer = 0;
+        root.classList.remove("hint");
+        if (dormantExpanded) {
+          var qInput = document.getElementById("quickCardInput");
+          if (qInput && document.activeElement === qInput) return;
+          dormantExpanded = false;
+          render();
+          setInteractive(false);
+          return;
+        }
+        if (expanded) collapse();
+        else setInteractive(false);
+      });
+
+      root.addEventListener("keydown", function (event) {
+        if (event.target && event.target.id === "quickCardInput") {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            var title = event.target.value ? event.target.value.trim() : "";
+            if (title) {
+              sendAction({ type: "quick-add-card", title: title });
+              event.target.value = "";
+              dormantExpanded = false;
+              render();
+              setInteractive(false);
+            }
+          } else if (event.key === "Escape") {
+            event.preventDefault();
+            dormantExpanded = false;
+            render();
+            setInteractive(false);
+          }
+        }
+      });
+
+      root.addEventListener("dragover", function (event) {
+        event.preventDefault();
+        root.classList.add("is-drop-over");
+      });
+
+      root.addEventListener("dragleave", function () {
+        root.classList.remove("is-drop-over");
+      });
+
+      root.addEventListener("drop", function (event) {
+        event.preventDefault();
+        root.classList.remove("is-drop-over");
+        var dt = event.dataTransfer;
+        if (!dt) return;
+        var text = dt.getData("text/plain");
+        if (text && text.trim()) {
+          sendAction({ type: "quick-add-card", title: text.trim().slice(0, 120), summary: text.trim().slice(0, 400) });
+          return;
+        }
+        if (dt.files && dt.files.length > 0) {
+          var names = [];
+          for (var i = 0; i < dt.files.length; i += 1) names.push(dt.files[i].name);
+          sendAction({ type: "quick-add-card", title: "文件：" + names.join("、").slice(0, 100) });
+        }
+      });
+
+      document.addEventListener("keydown", function (event) {
+        if (event.key === "Escape" && expanded) {
+          event.preventDefault();
+          collapse();
+        }
+      });
+
+      function applySnapshot(next) {
+        snapshot = next;
+        capturing = false;
+        document.documentElement.setAttribute("data-theme", next.theme === "dark" ? "dark" : "light");
+        if (next.presentation === "expanded" && !expanded && activity()) {
+          // web 端已展开（例如用户在应用内岛里展开了）：桌面窗按同一形态渲染。
+          expand();
+          return;
+        }
+        if (next.presentation !== "expanded" && expanded) {
+          expanded = false;
+          checked.clear();
+        }
+        render();
+      }
+
+      if (bridge && typeof bridge.onSnapshot === "function") {
+        bridge.onSnapshot(applySnapshot);
+      }
+    })();
+  </script>
+</body>
+</html>

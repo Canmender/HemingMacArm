@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "purpose": "REQ-015: browser drivers and uv are installed on first use, never shipped in the base runtime",
+  "defaultMirror": "https://files.pythonhosted.org",
+  "mirrorEnv": "HEMING_PYPI_MIRROR",
+  "packages": {
+    "playwright": {
+      "version": "1.64.0",
+      "wheel": "playwright-1.64.0-py3-none-win_amd64.whl",
+      "sha256": "2c14d105548876b15bea5e7eca77bf0d8ff4ba0c607c1ae931067f3d1b010369",
+      "size": 38675591,
+      "path": "e9/be/1dd8a65e3713c50c64b2580f50494ece90a4a9ede6e23788ef120e54c1f2",
+      "url": "https://files.pythonhosted.org/packages/e9/be/1dd8a65e3713c50c64b2580f50494ece90a4a9ede6e23788ef120e54c1f2/playwright-1.64.0-py3-none-win_amd64.whl",
+      "trigger": "deep-browser-scrape"
+    },
+    "patchright": {
+      "version": "1.64.1",
+      "wheel": "patchright-1.64.1-py3-none-win_amd64.whl",
+      "sha256": "3cd3e7e1e94034e3f3a732ef7d6f87376dc7d27a9b598de51565051acabf3428",
+      "size": 38665415,
+      "path": "82/a5/f0d454cecbaef15c35574268ce6a4327f370788bb8e2da3a216cf5f9908f",
+      "url": "https://files.pythonhosted.org/packages/82/a5/f0d454cecbaef15c35574268ce6a4327f370788bb8e2da3a216cf5f9908f/patchright-1.64.1-py3-none-win_amd64.whl",
+      "trigger": "deep-browser-scrape"
+    },
+    "uv": {
+      "version": "0.12.5",
+      "wheel": "uv-0.12.5-py3-none-win_amd64.whl",
+      "sha256": "455c3e57602e2141e66e2f0bf685898c9c5e5a70377d14c9a71554a3baf3ddbf",
+      "size": 21621812,
+      "path": "ce/f6/a9af9311c7f5640ca2bfcfdedb7aca37fa6d1d9f5c981fb50c5be02b7477",
+      "url": "https://files.pythonhosted.org/packages/ce/f6/a9af9311c7f5640ca2bfcfdedb7aca37fa6d1d9f5c981fb50c5be02b7477/uv-0.12.5-py3-none-win_amd64.whl",
+      "trigger": "third-party-python-plugin",
+      "executables": [
+        "uv-0.12.5.data/scripts/uv.exe",
+        "uv-0.12.5.data/scripts/uvx.exe"
+      ]
+    }
+  }
+}
