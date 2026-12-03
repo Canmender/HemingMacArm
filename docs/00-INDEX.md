@@ -45,7 +45,7 @@
 
 ### 未完成 / 降级
 
-- Vision OCR 准确率与耗时、Developer ID 签名与 notarization 尚未验证；ad-hoc `.dmg` 已通过 GitHub Actions `macos-latest` 构建。
+- Vision OCR 准确率与耗时、Developer ID 签名与 notarization 尚未验证；d.422 ad-hoc `.dmg` 已通过 GitHub Actions `macos-latest` 构建（run `47106667910`），产物在 `release/ci-d.422.4.219.15/`。
 - InfoHub 的 EventKit / 提醒事项 / 备忘录目录监听尚未实现；当前仅提供合法导出目录导入与清晰降级。
 - 基准仓在本次工作期间发生变化：本仓锚定 `d.420.4.219.15`，当前 `D:\Heming` 为 `d.418.4.202.15`。**未执行实际同步**，需人工确认版本方向后再运行 `pnpm sync:baseline`。
 - Web 测试仍有 5 个失败、server 测试有 1 个文件失败，均与基准仓当前工作区失败集一致，不属于 macOS 适配回归；已从 macOS 打包门禁中移除，避免阻断出包。

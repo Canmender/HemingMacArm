@@ -4,6 +4,7 @@ HemingMacArm d.422.4.219.15 — macOS 构建说明
 
 最快路径（推荐）
   仓库：https://github.com/Canmender/HemingMacArm
+  本轮构建：https://github.com/Canmender/HemingMacArm/actions/runs/47106667910
   进入 Actions → mac-arm64 → Run workflow。
   三个 job 依次跑：typecheck/darwin 单测/build → Electron 桌面桥真机冒烟 →
   cargo 编译 arm64 native（build.rs 同时编译 VisionOCR.swift）+ ad-hoc 签名打包。
@@ -30,6 +31,10 @@ HemingMacArm d.422.4.219.15 — macOS 构建说明
 
 注意：ad-hoc 包没有公证，首次打开需右键 → 打开；分发给他人必须走 developer + 公证。
 注意：本仓已对齐基准版本 d.422.4.219.15。
+
+本轮产物：
+  D:\\HemingMacArm\\release\\ci-d.422.4.219.15\\和鸣-d.422.4.219.15-arm64.dmg
+  D:\\HemingMacArm\\release\\ci-d.422.4.219.15\\和鸣-d.422.4.219.15-arm64.zip
 
 自检基线：typecheck 0 error；desktop 851 pass / 5 skip；web 6285 pass / 73 skip；
 server 22 个测试文件通过；infohub 241 pass；cargo check 通过。
