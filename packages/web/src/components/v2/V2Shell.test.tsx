@@ -107,13 +107,13 @@ describe("V2Shell（v2 根壳）", () => {
 
     fireEvent.click(trigger);
     await waitFor(() => {
-      expect(screen.getByRole("dialog", { name: "切换看板" })).toBeTruthy();
+      expect(screen.getByRole("dialog", { name: "切换工作空间与团队协作" })).toBeTruthy();
     });
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
 
     fireEvent.click(trigger);
     await waitFor(() => {
-      expect(screen.queryByRole("dialog", { name: "切换看板" })).toBeNull();
+      expect(screen.queryByRole("dialog", { name: "切换工作空间与团队协作" })).toBeNull();
     });
   });
 
@@ -142,14 +142,14 @@ describe("V2Shell（v2 根壳）", () => {
     await waitFor(() => expect(screen.queryByTestId("knowledge-overlay")).toBeNull());
   });
 
-  it("顶岛右侧「集成」段可打开会话、知识库、模型、开放平台与设置", () => {
+  it("顶岛右侧「集成」段可打开知识库、模型、开放平台与设置", () => {
     render(<V2Shell desk={<div>共创桌</div>} />);
     fireEvent.click(screen.getByTestId("island-seg-integrations"));
-    expect(screen.getByRole("dialog", { name: "集成与功能" })).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "快捷联动与系统设置" })).toBeInTheDocument();
     expect(screen.getByText("脉络知识库")).toBeInTheDocument();
     expect(screen.getByText("API 设置")).toBeInTheDocument();
     expect(screen.getByText("开放平台")).toBeInTheDocument();
-    expect(screen.getAllByText("设置").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText("设置")).toBeInTheDocument();
   });
 
   it("屏幕左侧知识库抽屉拉手点击可打开左侧知识库抽屉", async () => {

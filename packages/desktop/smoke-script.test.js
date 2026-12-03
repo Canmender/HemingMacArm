@@ -41,19 +41,26 @@ test("冒烟必须覆盖 connect-src / img-src（页面看起来正常的失败�
   assert.ok(src.includes("dataImgOk"), "还要有 data: 图片能加载的对照，证明不是把图全挡了");
 });
 
-test("dist:mac:arm64 必须前置真机冒烟与 macOS 打包入口", () => {
+test("dist:desktop 必须前置真机冒烟（不允许绕开桌面桥）", () => {
   const scripts = readJson(path.join(REPO, "package.json")).scripts;
   assert.equal(
     scripts["smoke:desktop"],
     "pnpm --filter @heming/desktop smoke",
     "根脚本 smoke:desktop 是 CI 与发版共用的唯一入口，不要改名或内联",
   );
+  // d.166：冒烟现在会加载真实 web-dist 整页，所以产物必须先构建出来，
+  // 否则冒烟只能 skip 掉最有价值的那几条断言。
+  assert.match(
+    scripts["dist:desktop"],
+    /^pnpm --filter @heming\/desktop build:web && pnpm smoke:desktop && /,
+    "dist:desktop 必须「先构建 web 产物 → 再冒烟 → 再打包」：跳过构建会让整页检查静默失效",
+  );
+  assert.match(scripts["dist:desktop"], /@heming\/desktop dist$/);
   assert.match(
     scripts["dist:mac:arm64"],
     /smoke:desktop[\s\S]*scripts\/mac\/build-mac\.mjs/,
-    "dist:mac:arm64 必须「先真机冒烟 → 再走 macOS 签名打包」：跳过冒烟会把窗口打不开的 bug 留给真机用户",
+    "dist:mac:arm64 必须「先真机冒烟 → 再走 macOS 签名打包」",
   );
-  assert.match(scripts["dist:mac:arm64"], /build-mac\.mjs/, "macOS 打包必须走签名/公证入口");
   const desktopScripts = readJson(path.join(DESKTOP, "package.json")).scripts;
   assert.equal(
     desktopScripts["build:web"],
@@ -155,7 +162,7 @@ test("冒烟必须在生产默认档（report）下也验一次：不拦、但�
 });
 
 test("pre-push（L1）必须包含桌面桥冒烟，且保留逃生口", () => {
-  const hook = readText(path.join(REPO, ".githooks", "pre-push"));
+  const hook = readText(path.join(REPO, ".githooks/pre-push"));
   assert.match(hook, /smoke:desktop/, "推送前不跑冒烟，等于把真机验证推给用户的电脑");
   assert.match(
     hook,

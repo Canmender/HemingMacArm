@@ -420,6 +420,7 @@ test("main.js：IPC 通道不变量（新通道不能绕过 secureIpc 门面）"
     "notify-bridge.js",
     "infohub-bridge.js",
     "http-bridge.js",
+    "timetable-browser.js",
   ];
   const moduleChannels = new Set();
   for (const file of moduleFiles) {

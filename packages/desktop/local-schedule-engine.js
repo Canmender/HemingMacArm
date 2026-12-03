@@ -107,6 +107,7 @@ function importTimetablePayload(rawText, fmt = "auto") {
           endSection: startSection + step - 1,
           weeks,
           oddEven,
+          campus: String(r.campus || "").trim(),
           classroom: String(r.room || "").trim(),
           teacher: String(r.teacher || "").trim(),
         };
@@ -129,6 +130,7 @@ function importTimetablePayload(rawText, fmt = "auto") {
           endSection: Math.max(sSec, eSec),
           weeks,
           oddEven,
+          campus: String(r.campus || "").trim(),
           classroom: String(r.classroom || "").trim(),
           teacher: String(r.teacher || "").trim(),
         };
@@ -167,18 +169,19 @@ function importTimetablePayload(rawText, fmt = "auto") {
   throw new Error(`不支持的课表格式：${fmt}`);
 }
 
-function expandCoursesForWeek(courses, semesterStartMonday, targetWeek) {
+function expandCoursesForWeek(courses, semesterStartMonday, targetWeek, sectionTimes = DEFAULT_SECTION_TIMES) {
   const [y, m, d] = String(semesterStartMonday || new Date().toISOString().slice(0, 10))
     .split("-")
     .map(Number);
   const weekMonday = new Date(y, (m || 1) - 1, (d || 1) + (targetWeek - 1) * 7);
+  const times = sectionTimes && typeof sectionTimes === "object" ? { ...DEFAULT_SECTION_TIMES, ...sectionTimes } : DEFAULT_SECTION_TIMES;
   const slots = [];
 
   for (const c of courses || []) {
     const weeks = Array.isArray(c.weeks) ? c.weeks : [];
     if (!weeks.includes(targetWeek)) continue;
-    const sPair = DEFAULT_SECTION_TIMES[c.startSection];
-    const ePair = DEFAULT_SECTION_TIMES[c.endSection];
+    const sPair = times[c.startSection];
+    const ePair = times[c.endSection];
     if (!sPair || !ePair) continue;
 
     const courseDate = new Date(weekMonday);
@@ -191,13 +194,27 @@ function expandCoursesForWeek(courses, semesterStartMonday, targetWeek) {
     slots.push({
       courseName: String(c.courseName || ""),
       weekNum: targetWeek,
+      dayOfWeek: Number(c.dayOfWeek || 1),
+      startSection: Number(c.startSection || 1),
+      endSection: Number(c.endSection || c.startSection || 1),
       startAtMs: startDt.getTime(),
       endAtMs: endDt.getTime(),
+      campus: String(c.campus || ""),
       classroom: String(c.classroom || ""),
       teacher: String(c.teacher || ""),
     });
   }
   return slots.sort((a, b) => a.startAtMs - b.startAtMs);
+}
+
+function expandCoursesForRange(courses, semesterStartMonday, startWeek = 1, endWeek = 20, sectionTimes = DEFAULT_SECTION_TIMES) {
+  const lo = Math.max(1, Math.min(30, Number(startWeek || 1)));
+  const hi = Math.max(lo, Math.min(30, Number(endWeek || lo)));
+  const all = [];
+  for (let w = lo; w <= hi; w += 1) {
+    all.push(...expandCoursesForWeek(courses, semesterStartMonday, w, sectionTimes));
+  }
+  return all.sort((a, b) => a.startAtMs - b.startAtMs);
 }
 
 function solveScheduleSlots(tasks, horizonSlots = 32) {
@@ -378,10 +395,21 @@ function handleBuiltinScheduleMethod(method, params = {}, options = {}) {
     return { courses: importTimetablePayload(params.rawText, params.format || "auto") };
   }
   if (method === "timetable.expand") {
+    if (params.startWeek !== undefined || params.endWeek !== undefined) {
+      const slots = expandCoursesForRange(
+        params.courses || [],
+        params.semesterStartMonday,
+        params.startWeek ?? 1,
+        params.endWeek ?? 20,
+        params.sectionTimes,
+      );
+      return { slots };
+    }
     const slots = expandCoursesForWeek(
       params.courses || [],
       params.semesterStartMonday,
       Math.max(1, Math.min(30, Number(params.targetWeek || 1))),
+      params.sectionTimes,
     );
     return { slots };
   }

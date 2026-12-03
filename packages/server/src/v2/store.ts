@@ -26,7 +26,7 @@ function openV2Db(dbPath: string): DatabaseSyncType {
   return withStatementCache(db);
 }
 import type {
-  BlueprintNodeDTO, BlueprintWireDTO, ConventionStatus, ExternalTokenDTO,
+  BlueprintNodeDTO, BlueprintWireDTO, BusyIntervalDTO, ConventionStatus, ExternalTokenDTO,
   ExternalTokenScope, FriendDTO, FriendRequestDTO, ProofBundleDTO,
   WorkingSetLeaseDTO, CreateNodeInput, PatchNodeInput, WireEndpoints, ExternalSubmitInput,
 } from "@heming/shared";
@@ -42,11 +42,21 @@ export interface MemberBrief {
 export interface BlueprintSnapshotRecord {
   id: string;
   teamId: string;
+  boardId?: string;
   label: string;
   createdBy: string;
   createdAt: string;
   nodes: BlueprintNodeDTO[];
   wires: BlueprintWireDTO[];
+}
+
+export interface TeamBoardRecord {
+  id: string;
+  teamId: string;
+  name: string;
+  isDefault: boolean;
+  cardCount: number;
+  createdAt: string;
 }
 
 export interface V2Store {
@@ -58,14 +68,19 @@ export interface V2Store {
   listFriends(userId: string, sharedTeamCount: (uid: string) => number, online: (uid: string) => boolean, userBrief?: (uid: string) => { username: string; displayName: string } | undefined): FriendDTO[];
   removeFriend(a: string, b: string): boolean;
   friendPair(a: string, b: string): boolean;
+  /* team boards */
+  listTeamBoards(teamId: string): TeamBoardRecord[];
+  createTeamBoard(teamId: string, name: string): TeamBoardRecord;
+  renameTeamBoard(teamId: string, boardId: string, name: string): TeamBoardRecord | null;
+  deleteTeamBoard(teamId: string, boardId: string): boolean;
   /* blueprint */
-  listNodes(teamId: string): BlueprintNodeDTO[];
+  listNodes(teamId: string, boardId?: string): BlueprintNodeDTO[];
   nextNodeCode(teamId: string, kind: string): string;
-  insertNode(teamId: string, input: CreateNodeInput, ownerName: string): BlueprintNodeDTO;
+  insertNode(teamId: string, input: CreateNodeInput, ownerName: string, boardId?: string): BlueprintNodeDTO;
   patchNode(teamId: string, nodeId: string, patch: PatchNodeInput): BlueprintNodeDTO | null;
   deleteNode(teamId: string, nodeId: string): { ok: true; removedWireIds: string[] } | null;
-  listWires(teamId: string): BlueprintWireDTO[];
-  insertWire(teamId: string, endpoints: WireEndpoints): BlueprintWireDTO;
+  listWires(teamId: string, boardId?: string): BlueprintWireDTO[];
+  insertWire(teamId: string, endpoints: WireEndpoints, boardId?: string): BlueprintWireDTO;
   patchWireMeta(teamId: string, wireId: string, meta: NonNullable<BlueprintWireDTO["meta"]>): BlueprintWireDTO | null;
   deleteWire(teamId: string, wireId: string): boolean;
   bumpNudge(teamId: string, nodeId: string, actor: string): number;
@@ -92,9 +107,12 @@ export interface V2Store {
   saveHandoff(teamId: string, nodeId: string, authorId: string, body: string): string;
   getHandoff(teamId: string, nodeId: string): { authorId: string; body: string; createdAt: string } | null;
   /* snapshots */
-  saveBlueprintSnapshot(teamId: string, actorId: string, label: string, nodes: BlueprintNodeDTO[], wires: BlueprintWireDTO[]): BlueprintSnapshotRecord;
-  listBlueprintSnapshots(teamId: string, limit?: number): BlueprintSnapshotRecord[];
-  restoreBlueprintSnapshot(teamId: string, snapshotId: string): BlueprintSnapshotRecord | null;
+  saveBlueprintSnapshot(teamId: string, actorId: string, label: string, nodes: BlueprintNodeDTO[], wires: BlueprintWireDTO[], boardId?: string): BlueprintSnapshotRecord;
+  listBlueprintSnapshots(teamId: string, limit?: number, boardId?: string): BlueprintSnapshotRecord[];
+  restoreBlueprintSnapshot(teamId: string, snapshotId: string, boardId?: string): BlueprintSnapshotRecord | null;
+  /* schedule busy slots (privacy-preserving) */
+  upsertUserBusySlots(userId: string, input: { revision: number; tzOffsetMin: number; intervals: BusyIntervalDTO[] }): { accepted: boolean; revision: number; updatedAt: string };
+  getUsersBusySlots(userIds: readonly string[]): Map<string, { intervals: BusyIntervalDTO[]; tzOffsetMin: number; updatedAt: string }>;
 }
 
 export function createV2Store(dbPath: string): V2Store {
@@ -168,10 +186,22 @@ export function createV2Store(dbPath: string): V2Store {
     CREATE INDEX IF NOT EXISTS idx_v2_nudges_lookup ON v2_nudges(team_id, node_id, actor_id, created_at);
     CREATE INDEX IF NOT EXISTS idx_v2_handoffs_lookup ON v2_handoffs(team_id, node_id, created_at);
     CREATE INDEX IF NOT EXISTS idx_v2_proofs_lookup ON v2_proofs(team_id, node_id);
+    CREATE TABLE IF NOT EXISTS v2_team_boards (
+      id TEXT PRIMARY KEY, team_id TEXT NOT NULL, name TEXT NOT NULL,
+      is_default INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_v2_team_boards_team ON v2_team_boards(team_id);
     CREATE INDEX IF NOT EXISTS idx_v2_leases_team_exp ON v2_radar_leases(team_id, expires_at);
+    CREATE TABLE IF NOT EXISTS v2_user_busy_slots (
+      user_id TEXT PRIMARY KEY,
+      slots_json TEXT NOT NULL,
+      revision INTEGER NOT NULL DEFAULT 0,
+      tz_offset_min INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL
+    );
   `);
 
-  // 旧库升级：只加一列，不动既有节点/连线数据。
+  // 旧库升级：只加列，不动既有节点/连线数据。
   const wireColumns = db.prepare("PRAGMA table_info(v2_blueprint_wires)").all() as Array<{ name?: string }>;
   if (!wireColumns.some((column) => column.name === "meta")) {
     db.exec("ALTER TABLE v2_blueprint_wires ADD COLUMN meta TEXT NOT NULL DEFAULT '{}'");
@@ -179,6 +209,12 @@ export function createV2Store(dbPath: string): V2Store {
   const tokenCols = db.prepare("PRAGMA table_info(v2_external_tokens)").all() as Array<{ name?: string }>;
   if (!tokenCols.some((column) => column.name === "expires_at")) {
     db.exec("ALTER TABLE v2_external_tokens ADD COLUMN expires_at TEXT");
+  }
+  for (const tbl of ["v2_blueprint_nodes", "v2_blueprint_wires", "v2_blueprint_snapshots"]) {
+    const cols = db.prepare(`PRAGMA table_info(${tbl})`).all() as Array<{ name?: string }>;
+    if (!cols.some((column) => column.name === "board_id")) {
+      db.exec(`ALTER TABLE ${tbl} ADD COLUMN board_id TEXT`);
+    }
   }
 
   const json = <T>(text: string, fallback: T): T => {
@@ -259,8 +295,8 @@ export function createV2Store(dbPath: string): V2Store {
       return friendRequest(db.prepare("SELECT * FROM v2_friend_requests WHERE id = ?").get(id) as Record<string, unknown>);
     },
     listFriendRequests(userId) {
-      const incoming = (db.prepare("SELECT * FROM v2_friend_requests WHERE to_user_id = ? ORDER BY created_at DESC").all(userId) as Record<string, unknown>[]).map(friendRequest);
-      const outgoing = (db.prepare("SELECT * FROM v2_friend_requests WHERE from_user_id = ? ORDER BY created_at DESC").all(userId) as Record<string, unknown>[]).map(friendRequest);
+      const incoming = (db.prepare("SELECT * FROM v2_friend_requests WHERE to_user_id = ? AND status = 'pending' ORDER BY created_at DESC").all(userId) as Record<string, unknown>[]).map(friendRequest);
+      const outgoing = (db.prepare("SELECT * FROM v2_friend_requests WHERE from_user_id = ? AND status = 'pending' ORDER BY created_at DESC").all(userId) as Record<string, unknown>[]).map(friendRequest);
       return { incoming, outgoing };
     },
     reviewFriendRequest(id, actor, decision) {
@@ -272,6 +308,9 @@ export function createV2Store(dbPath: string): V2Store {
         const a = String(row.from_user_id) < String(row.to_user_id) ? String(row.from_user_id) : String(row.to_user_id);
         const b = a === String(row.from_user_id) ? String(row.to_user_id) : String(row.from_user_id);
         db.prepare("INSERT OR IGNORE INTO v2_friendships (user_a, user_b, created_at) VALUES (?,?,?)").run(a, b, at);
+        // 如果双方互发过好友申请，一方同意后顺手消掉反向的待处理申请，避免界面残留「待处理」。
+        db.prepare("UPDATE v2_friend_requests SET status = 'accept', reviewed_at = ? WHERE from_user_id = ? AND to_user_id = ? AND status = 'pending'")
+          .run(at, String(row.to_user_id), String(row.from_user_id));
       }
       return friendRequest(db.prepare("SELECT * FROM v2_friend_requests WHERE id = ?").get(id) as Record<string, unknown>);
     },
@@ -295,8 +334,68 @@ export function createV2Store(dbPath: string): V2Store {
       return !!db.prepare("SELECT 1 FROM v2_friendships WHERE user_a = ? AND user_b = ?").get(x, y);
     },
 
-    listNodes(teamId) {
-      return (db.prepare("SELECT * FROM v2_blueprint_nodes WHERE team_id = ? ORDER BY rowid ASC").all(teamId) as Record<string, unknown>[]).map(node);
+    listTeamBoards(teamId) {
+      const existing = db.prepare("SELECT * FROM v2_team_boards WHERE team_id = ? ORDER BY is_default DESC, created_at ASC").all(teamId) as Record<string, unknown>[];
+      if (!existing.some((r) => Boolean(r.is_default))) {
+        db.prepare("INSERT OR IGNORE INTO v2_team_boards (id, team_id, name, is_default, created_at) VALUES (?,?,?,1,?)")
+          .run(teamId, teamId, "主画布（默认）", now());
+      }
+      const rows = db.prepare("SELECT * FROM v2_team_boards WHERE team_id = ? ORDER BY is_default DESC, created_at ASC").all(teamId) as Record<string, unknown>[];
+      return rows.map((row) => {
+        const id = String(row.id);
+        const isDef = Boolean(row.is_default);
+        const countRow = isDef
+          ? db.prepare("SELECT COUNT(*) as c FROM v2_blueprint_nodes WHERE team_id = ? AND (board_id IS NULL OR board_id = ?)").get(teamId, id) as { c: number }
+          : db.prepare("SELECT COUNT(*) as c FROM v2_blueprint_nodes WHERE team_id = ? AND board_id = ?").get(teamId, id) as { c: number };
+        return {
+          id,
+          teamId: String(row.team_id),
+          name: String(row.name),
+          isDefault: isDef,
+          cardCount: Number(countRow?.c ?? 0),
+          createdAt: String(row.created_at),
+        };
+      });
+    },
+    createTeamBoard(teamId, name) {
+      this.listTeamBoards(teamId);
+      const id = `tb_${randomUUID()}`;
+      const cleanName = name.trim().slice(0, 40) || "未命名看板";
+      const createdAt = now();
+      db.prepare("INSERT INTO v2_team_boards (id, team_id, name, is_default, created_at) VALUES (?,?,?,0,?)")
+        .run(id, teamId, cleanName, createdAt);
+      return { id, teamId, name: cleanName, isDefault: false, cardCount: 0, createdAt };
+    },
+    renameTeamBoard(teamId, boardId, name) {
+      const cleanName = name.trim().slice(0, 40);
+      if (!cleanName) return null;
+      const changes = db.prepare("UPDATE v2_team_boards SET name = ? WHERE id = ? AND team_id = ?").run(cleanName, boardId, teamId).changes;
+      if (changes === 0) return null;
+      return this.listTeamBoards(teamId).find((b) => b.id === boardId) ?? null;
+    },
+    deleteTeamBoard(teamId, boardId) {
+      const row = db.prepare("SELECT is_default FROM v2_team_boards WHERE id = ? AND team_id = ?").get(boardId, teamId) as { is_default: number } | undefined;
+      if (!row || row.is_default || boardId === teamId) return false;
+      db.exec("BEGIN");
+      try {
+        db.prepare("DELETE FROM v2_blueprint_wires WHERE team_id = ? AND board_id = ?").run(teamId, boardId);
+        db.prepare("DELETE FROM v2_blueprint_nodes WHERE team_id = ? AND board_id = ?").run(teamId, boardId);
+        db.prepare("DELETE FROM v2_blueprint_snapshots WHERE team_id = ? AND board_id = ?").run(teamId, boardId);
+        db.prepare("DELETE FROM v2_team_boards WHERE id = ? AND team_id = ?").run(boardId, teamId);
+        db.exec("COMMIT");
+        return true;
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+    },
+
+    listNodes(teamId, boardId) {
+      const targetBoard = !boardId || boardId === teamId ? teamId : boardId;
+      if (targetBoard === teamId) {
+        return (db.prepare("SELECT * FROM v2_blueprint_nodes WHERE team_id = ? AND (board_id IS NULL OR board_id = ?) ORDER BY rowid ASC").all(teamId, teamId) as Record<string, unknown>[]).map(node);
+      }
+      return (db.prepare("SELECT * FROM v2_blueprint_nodes WHERE team_id = ? AND board_id = ? ORDER BY rowid ASC").all(teamId, targetBoard) as Record<string, unknown>[]).map(node);
     },
     nextNodeCode(teamId, kind) {
       const prefix = kind === "work" ? "W" : kind === "review" ? "R" : kind === "repo" ? "REPO" : kind === "rule" ? "C" : "H";
@@ -305,12 +404,13 @@ export function createV2Store(dbPath: string): V2Store {
       for (const r of rows) { const n = Number(r.code.split("-").pop()); if (Number.isFinite(n)) max = Math.max(max, n); }
       return `#${prefix}-${String(max + 1).padStart(2, "0")}`;
     },
-    insertNode(teamId, input, ownerName) {
+    insertNode(teamId, input, ownerName, boardId) {
       const id = `n_${randomUUID()}`;
+      const targetBoard = !boardId || boardId === teamId ? teamId : boardId;
       db.prepare(`INSERT INTO v2_blueprint_nodes
-        (id, team_id, kind, code, title, summary, owner_id, owner_name, status, due_label, x, y, meta, updated_at)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-        .run(id, teamId, input.kind, this.nextNodeCode(teamId, input.kind), input.title, input.summary ?? "",
+        (id, team_id, board_id, kind, code, title, summary, owner_id, owner_name, status, due_label, x, y, meta, updated_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+        .run(id, teamId, targetBoard, input.kind, this.nextNodeCode(teamId, input.kind), input.title, input.summary ?? "",
           input.ownerId ?? null, ownerName, input.kind === "work" ? "unclaimed" : null,
           input.dueLabel ?? null, input.x, input.y, JSON.stringify(input.meta ?? {}), now());
       return node(db.prepare("SELECT * FROM v2_blueprint_nodes WHERE id = ?").get(id) as Record<string, unknown>);
@@ -332,13 +432,18 @@ export function createV2Store(dbPath: string): V2Store {
       db.prepare("DELETE FROM v2_blueprint_nodes WHERE id = ? AND team_id = ?").run(nodeId, teamId);
       return { ok: true as const, removedWireIds: wires.map((w) => w.id) };
     },
-    listWires(teamId) {
-      return (db.prepare("SELECT * FROM v2_blueprint_wires WHERE team_id = ?").all(teamId) as Record<string, unknown>[]).map(wire);
+    listWires(teamId, boardId) {
+      const targetBoard = !boardId || boardId === teamId ? teamId : boardId;
+      if (targetBoard === teamId) {
+        return (db.prepare("SELECT * FROM v2_blueprint_wires WHERE team_id = ? AND (board_id IS NULL OR board_id = ?)").all(teamId, teamId) as Record<string, unknown>[]).map(wire);
+      }
+      return (db.prepare("SELECT * FROM v2_blueprint_wires WHERE team_id = ? AND board_id = ?").all(teamId, targetBoard) as Record<string, unknown>[]).map(wire);
     },
-    insertWire(teamId, endpoints) {
+    insertWire(teamId, endpoints, boardId) {
       const id = `w_${randomUUID()}`;
-      db.prepare("INSERT INTO v2_blueprint_wires (id, team_id, from_node, from_pin, to_node, to_pin, type, meta) VALUES (?,?,?,?,?,?,?,?)")
-        .run(id, teamId, endpoints.fromNode, endpoints.fromPin, endpoints.toNode, endpoints.toPin, endpoints.type, JSON.stringify(endpoints.meta ?? {}));
+      const targetBoard = !boardId || boardId === teamId ? teamId : boardId;
+      db.prepare("INSERT INTO v2_blueprint_wires (id, team_id, board_id, from_node, from_pin, to_node, to_pin, type, meta) VALUES (?,?,?,?,?,?,?,?,?)")
+        .run(id, teamId, targetBoard, endpoints.fromNode, endpoints.fromPin, endpoints.toNode, endpoints.toPin, endpoints.type, JSON.stringify(endpoints.meta ?? {}));
       return wire(db.prepare("SELECT * FROM v2_blueprint_wires WHERE id = ?").get(id) as Record<string, unknown>);
     },
     patchWireMeta(teamId, wireId, meta) {
@@ -471,42 +576,102 @@ export function createV2Store(dbPath: string): V2Store {
       return row ? { authorId: row.author_id, body: row.body, createdAt: row.created_at } : null;
     },
 
-    saveBlueprintSnapshot(teamId, actorId, label, nodes, wires) {
+    saveBlueprintSnapshot(teamId, actorId, label, nodes, wires, boardId) {
       const id = `snp_${randomUUID()}`;
       const createdAt = now();
-      db.prepare("INSERT INTO v2_blueprint_snapshots (id, team_id, label, created_by, nodes, wires, created_at) VALUES (?,?,?,?,?,?,?)")
-        .run(id, teamId, label.slice(0, 80), actorId, JSON.stringify(nodes), JSON.stringify(wires), createdAt);
-      db.prepare("DELETE FROM v2_blueprint_snapshots WHERE team_id = ? AND id NOT IN (SELECT id FROM v2_blueprint_snapshots WHERE team_id = ? ORDER BY created_at DESC LIMIT 30)").run(teamId, teamId);
-      return { id, teamId, label: label.slice(0, 80), createdBy: actorId, createdAt, nodes, wires };
+      const targetBoard = !boardId || boardId === teamId ? teamId : boardId;
+      db.prepare("INSERT INTO v2_blueprint_snapshots (id, team_id, board_id, label, created_by, nodes, wires, created_at) VALUES (?,?,?,?,?,?,?,?)")
+        .run(id, teamId, targetBoard, label.slice(0, 80), actorId, JSON.stringify(nodes), JSON.stringify(wires), createdAt);
+      if (targetBoard === teamId) {
+        db.prepare("DELETE FROM v2_blueprint_snapshots WHERE team_id = ? AND (board_id IS NULL OR board_id = ?) AND id NOT IN (SELECT id FROM v2_blueprint_snapshots WHERE team_id = ? AND (board_id IS NULL OR board_id = ?) ORDER BY created_at DESC LIMIT 30)").run(teamId, teamId, teamId, teamId);
+      } else {
+        db.prepare("DELETE FROM v2_blueprint_snapshots WHERE team_id = ? AND board_id = ? AND id NOT IN (SELECT id FROM v2_blueprint_snapshots WHERE team_id = ? AND board_id = ? ORDER BY created_at DESC LIMIT 30)").run(teamId, targetBoard, teamId, targetBoard);
+      }
+      return { id, teamId, boardId: targetBoard, label: label.slice(0, 80), createdBy: actorId, createdAt, nodes, wires };
     },
-    listBlueprintSnapshots(teamId, limit = 30) {
-      return (db.prepare("SELECT * FROM v2_blueprint_snapshots WHERE team_id = ? ORDER BY created_at DESC LIMIT ?").all(teamId, Math.max(1, Math.min(30, limit))) as Record<string, unknown>[]).map((row) => ({
-        id: String(row.id), teamId: String(row.team_id), label: String(row.label), createdBy: String(row.created_by),
+    listBlueprintSnapshots(teamId, limit = 30, boardId) {
+      const targetBoard = !boardId || boardId === teamId ? teamId : boardId;
+      const rows = targetBoard === teamId
+        ? db.prepare("SELECT * FROM v2_blueprint_snapshots WHERE team_id = ? AND (board_id IS NULL OR board_id = ?) ORDER BY created_at DESC LIMIT ?").all(teamId, teamId, Math.max(1, Math.min(30, limit)))
+        : db.prepare("SELECT * FROM v2_blueprint_snapshots WHERE team_id = ? AND board_id = ? ORDER BY created_at DESC LIMIT ?").all(teamId, targetBoard, Math.max(1, Math.min(30, limit)));
+      return (rows as Record<string, unknown>[]).map((row) => ({
+        id: String(row.id), teamId: String(row.team_id), boardId: row.board_id == null ? teamId : String(row.board_id), label: String(row.label), createdBy: String(row.created_by),
         createdAt: String(row.created_at), nodes: json(String(row.nodes), []), wires: json(String(row.wires), []),
       }));
     },
-    restoreBlueprintSnapshot(teamId, snapshotId) {
+    restoreBlueprintSnapshot(teamId, snapshotId, boardId) {
       const row = db.prepare("SELECT * FROM v2_blueprint_snapshots WHERE id = ? AND team_id = ?").get(snapshotId, teamId) as Record<string, unknown> | undefined;
       if (!row) return null;
+      const targetBoard = !boardId || boardId === teamId ? (row.board_id ? String(row.board_id) : teamId) : boardId;
       const nodes = json<BlueprintNodeDTO[]>(String(row.nodes), []);
       const wires = json<BlueprintWireDTO[]>(String(row.wires), []);
-      const snapshot = { id: String(row.id), teamId, label: String(row.label), createdBy: String(row.created_by), createdAt: String(row.created_at), nodes, wires };
+      const snapshot = { id: String(row.id), teamId, boardId: targetBoard, label: String(row.label), createdBy: String(row.created_by), createdAt: String(row.created_at), nodes, wires };
       db.exec("BEGIN");
       try {
-        db.prepare("DELETE FROM v2_blueprint_wires WHERE team_id = ?").run(teamId);
-        db.prepare("DELETE FROM v2_blueprint_nodes WHERE team_id = ?").run(teamId);
+        if (targetBoard === teamId) {
+          db.prepare("DELETE FROM v2_blueprint_wires WHERE team_id = ? AND (board_id IS NULL OR board_id = ?)").run(teamId, teamId);
+          db.prepare("DELETE FROM v2_blueprint_nodes WHERE team_id = ? AND (board_id IS NULL OR board_id = ?)").run(teamId, teamId);
+        } else {
+          db.prepare("DELETE FROM v2_blueprint_wires WHERE team_id = ? AND board_id = ?").run(teamId, targetBoard);
+          db.prepare("DELETE FROM v2_blueprint_nodes WHERE team_id = ? AND board_id = ?").run(teamId, targetBoard);
+        }
         const insertNodeStmt = db.prepare(`INSERT INTO v2_blueprint_nodes
-          (id, team_id, kind, code, title, summary, owner_id, owner_name, status, due_label, nudge_count, x, y, meta, updated_at)
-          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
-        for (const n of nodes) insertNodeStmt.run(n.id, teamId, n.kind, n.code, n.title, n.summary, n.ownerId, n.ownerName, n.status ?? null, n.dueLabel ?? null, n.nudgeCount ?? 0, n.x, n.y, JSON.stringify(n.meta ?? {}), n.updatedAt ?? now());
-        const insertWireStmt = db.prepare("INSERT INTO v2_blueprint_wires (id, team_id, from_node, from_pin, to_node, to_pin, type, meta) VALUES (?,?,?,?,?,?,?,?)");
-        for (const w of wires) insertWireStmt.run(w.id, teamId, w.fromNode, w.fromPin, w.toNode, w.toPin, w.type, JSON.stringify(w.meta ?? {}));
+          (id, team_id, board_id, kind, code, title, summary, owner_id, owner_name, status, due_label, nudge_count, x, y, meta, updated_at)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+        for (const n of nodes) insertNodeStmt.run(n.id, teamId, targetBoard, n.kind, n.code, n.title, n.summary, n.ownerId, n.ownerName, n.status ?? null, n.dueLabel ?? null, n.nudgeCount ?? 0, n.x, n.y, JSON.stringify(n.meta ?? {}), n.updatedAt ?? now());
+        const insertWireStmt = db.prepare("INSERT INTO v2_blueprint_wires (id, team_id, board_id, from_node, from_pin, to_node, to_pin, type, meta) VALUES (?,?,?,?,?,?,?,?,?)");
+        for (const w of wires) insertWireStmt.run(w.id, teamId, targetBoard, w.fromNode, w.fromPin, w.toNode, w.toPin, w.type, JSON.stringify(w.meta ?? {}));
         db.exec("COMMIT");
       } catch (error) {
         db.exec("ROLLBACK");
         throw error;
       }
       return snapshot;
+    },
+    upsertUserBusySlots(userId, input) {
+      const updatedAt = now();
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const existing = db
+          .prepare("SELECT revision, updated_at FROM v2_user_busy_slots WHERE user_id = ?")
+          .get(userId) as { revision: number; updated_at: string } | undefined;
+        if (existing && input.revision > 0 && input.revision < existing.revision) {
+          db.exec("COMMIT");
+          return { accepted: false, revision: existing.revision, updatedAt: existing.updated_at };
+        }
+        const nextRev = existing ? Math.max(input.revision, existing.revision + 1) : Math.max(1, input.revision);
+        db.prepare(`
+          INSERT INTO v2_user_busy_slots (user_id, slots_json, revision, tz_offset_min, updated_at)
+          VALUES (?,?,?,?,?)
+          ON CONFLICT(user_id) DO UPDATE SET
+            slots_json = excluded.slots_json,
+            revision = excluded.revision,
+            tz_offset_min = excluded.tz_offset_min,
+            updated_at = excluded.updated_at
+        `).run(userId, JSON.stringify(input.intervals), nextRev, input.tzOffsetMin, updatedAt);
+        db.exec("COMMIT");
+        return { accepted: true, revision: nextRev, updatedAt };
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+    },
+    getUsersBusySlots(userIds) {
+      const out = new Map<string, { intervals: BusyIntervalDTO[]; tzOffsetMin: number; updatedAt: string }>();
+      const unique = [...new Set(userIds.filter(Boolean))];
+      if (unique.length === 0) return out;
+      const placeholders = unique.map(() => "?").join(",");
+      const rows = db
+        .prepare(`SELECT user_id, slots_json, tz_offset_min, updated_at FROM v2_user_busy_slots WHERE user_id IN (${placeholders})`)
+        .all(...unique) as Array<{ user_id: string; slots_json: string; tz_offset_min: number; updated_at: string }>;
+      for (const row of rows) {
+        out.set(row.user_id, {
+          intervals: json<BusyIntervalDTO[]>(row.slots_json, []),
+          tzOffsetMin: Number(row.tz_offset_min ?? 0),
+          updatedAt: String(row.updated_at),
+        });
+      }
+      return out;
     },
   };
 }

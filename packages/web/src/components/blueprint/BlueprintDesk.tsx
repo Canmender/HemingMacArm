@@ -51,6 +51,8 @@ import {
 } from "../../lib/blueprint/timeRangeCard.js";
 import { CANVAS_FILE_DRAG_MIME, parseCanvasFileDrag, type CanvasFileDragPayload } from "../../lib/blueprint/fileDrag.js";
 import { createMediaRef, isMediaCard, isMediaFile, mediaKindFor, parseMedia, serializeMedia, MEDIA_DEFAULT_ASPECT_RATIO, MEDIA_DEFAULT_WIDTH } from "../../lib/blueprint/media.js";
+import { resolveScheduleCategory } from "../../lib/blueprint/scheduleEngine.js";
+import { SCHEDULE_CARD_DRAG_MIME, toLocalDateKey, useScheduleStore, type TimelineEvent } from "../../store/schedule.js";
 
 function extractCardDrawerFiles(node: BlueprintNodeDTO | undefined): CanvasFileDragPayload[] {
   if (!node) return [];
@@ -103,6 +105,7 @@ import {
 } from "../../lib/blueprint/derive.js";
 import { useBlueprintStore } from "../../store/blueprint.js";
 import { useAuthStore } from "../../store/auth.js";
+import { useSocialStore } from "../../store/social.js";
 import { canManageTeamTasks } from "../../lib/team/roles.js";
 import { sendTeamPresence } from "../../lib/v2Api.js";
 import { clearFrameMeta, framesFromNodes, type BlueprintFrame } from "../../lib/blueprint/frames.js";
@@ -328,6 +331,7 @@ export function BlueprintDesk({ className }: BlueprintDeskProps = {}) {
   const collaborators = useBlueprintStore((state) => state.collaborators);
   const teamId = useBlueprintStore((state) => state.teamId);
   const localOnly = useBlueprintStore((state) => state.localOnly);
+  const activeBoardId = useBlueprintStore((state) => state.activeBoardId);
   const activeBoardScope = useBlueprintStore((state) => state.activeBoardScope);
   const currentUserId = useAuthStore((state) => state.user?.id ?? null);
   const sealMoment = useBlueprintStore((state) => state.sealMoment);
@@ -376,13 +380,18 @@ export function BlueprintDesk({ className }: BlueprintDeskProps = {}) {
 
   const collisionWires = useMemo(() => repoCollisionWires(nodes, wires), [nodes, wires]);
   const conflictSet = useMemo(() => conflictNodeIds(nodes, conflicts), [nodes, conflicts]);
+  const visibleCollaborators = useMemo(() => {
+    if (localOnly || activeBoardScope !== "team") return [];
+    return Object.values(collaborators).filter((cursor) => !cursor.boardId || cursor.boardId === activeBoardId);
+  }, [activeBoardId, activeBoardScope, collaborators, localOnly]);
+
   const collaboratorByNode = useMemo(() => {
     const map = new Map<string, { displayName: string; mode: "browse" | "drag" | "wire" }>();
-    for (const cursor of Object.values(collaborators)) {
+    for (const cursor of visibleCollaborators) {
       if (cursor.nodeId) map.set(cursor.nodeId, { displayName: cursor.displayName, mode: cursor.mode });
     }
     return map;
-  }, [collaborators]);
+  }, [visibleCollaborators]);
   const spotlight = useMemo(() => spotlightSplit(nodes, spotlightUserId), [nodes, spotlightUserId]);
   const connectedPins = useMemo(() => {
     const map = new Map<string, Set<string>>();
@@ -567,6 +576,17 @@ export function BlueprintDesk({ className }: BlueprintDeskProps = {}) {
     autoFitRef.current = true;
     setViewport(resetViewportToContent(nodes, sizeRef.current));
   }, [nodes, size]);
+
+  // 快捷联动一键适配画桌全部卡片
+  useEffect(() => {
+    const onFitDesk = () => {
+      const currentNodes = useBlueprintStore.getState().nodes;
+      if (currentNodes.length === 0) return;
+      setViewport(resetViewportToContent(currentNodes, sizeRef.current));
+    };
+    window.addEventListener("heming:fit-desk", onFitDesk);
+    return () => window.removeEventListener("heming:fit-desk", onFitDesk);
+  }, []);
 
   // 滚轮缩放：React 的 onWheel 是被动监听，拦不住页面滚动，所以挂原生监听。
   // 真机环境下按 rAF 合批高回报率滚轮/触控板事件，避免每毫秒触发 React 重渲染。
@@ -873,7 +893,12 @@ export function BlueprintDesk({ className }: BlueprintDeskProps = {}) {
             setAlignmentGuides(null);
           }
         }
-        setDraggingNodeId((cur) => (cur === drag.nodeId ? cur : drag.nodeId));
+        setDraggingNodeId((cur) => {
+          if (cur !== drag.nodeId) {
+            state.setDraggingNodes?.(drag.origins.map((origin) => origin.id));
+          }
+          return cur === drag.nodeId ? cur : drag.nodeId;
+        });
         const invZoom = 1 / zoom;
         state.moveNodesBatch(
           drag.origins.map((origin) => ({
@@ -1130,6 +1155,7 @@ export function BlueprintDesk({ className }: BlueprintDeskProps = {}) {
 
       if (drag.kind === "card") {
         setDraggingNodeId(null);
+        useBlueprintStore.getState().setDraggingNodes?.([]);
         lastGuidesRef.current = null;
         setAlignmentGuides(null);
         const dockTargetId = stickyDockTargetIdRef.current;
@@ -1293,6 +1319,7 @@ export function BlueprintDesk({ className }: BlueprintDeskProps = {}) {
       lastGuidesRef.current = null;
       setAlignmentGuides(null);
       setDraggingNodeId(null);
+      useBlueprintStore.getState().setDraggingNodes?.([]);
       setMarquee(null);
       setPanning(false);
     };
@@ -1423,10 +1450,46 @@ export function BlueprintDesk({ className }: BlueprintDeskProps = {}) {
     if (now - lastPresenceAtRef.current < 80) return;
     lastPresenceAtRef.current = now;
     const world = toWorldPoint(event.clientX, event.clientY);
-    const hovered = hitTestCard(useBlueprintStore.getState().nodes, world);
-    const mode = dragRef.current?.kind === "card" ? "drag" : dragRef.current?.kind === "wire" ? "wire" : "browse";
-    void sendTeamPresence(teamId, { x: world.x, y: world.y, mode, ...(hovered ? { nodeId: hovered } : {}) }).catch(() => undefined);
+    const storeState = useBlueprintStore.getState();
+    const drag = dragRef.current;
+    const draggedNode = drag?.kind === "card"
+      ? storeState.nodes.find((n) => n.id === drag.nodeId)
+      : undefined;
+    const hovered = draggedNode?.id ?? hitTestCard(storeState.nodes, world);
+    const mode = drag?.kind === "card" ? "drag" : drag?.kind === "wire" ? "wire" : "browse";
+    void sendTeamPresence(teamId, {
+      x: world.x,
+      y: world.y,
+      mode,
+      ...(storeState.activeBoardScope === "team" ? { boardId: storeState.activeBoardId } : {}),
+      ...(hovered ? { nodeId: hovered } : {}),
+      ...(draggedNode ? { nodeX: Math.round(draggedNode.x), nodeY: Math.round(draggedNode.y) } : {}),
+    }).catch(() => undefined);
   }, [localOnly, teamId, toWorldPoint]);
+
+  // 团队看板实时刷新：切回窗口或每隔 15 秒静默对齐画桌卡片、子看板列表与成员在线状态
+  useEffect(() => {
+    if (localOnly || activeBoardScope !== "team" || !teamId) return;
+    if (!useAuthStore.getState().token) return;
+    const syncBoard = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      void useBlueprintStore.getState().refresh();
+      void useBlueprintStore.getState().refreshMembers?.();
+      void useBlueprintStore.getState().refreshTeamBoards?.();
+      void useSocialStore.getState().refreshAll();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") syncBoard();
+    };
+    window.addEventListener("focus", syncBoard);
+    document.addEventListener("visibilitychange", onVisibility);
+    const timer = window.setInterval(syncBoard, 15_000);
+    return () => {
+      window.removeEventListener("focus", syncBoard);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.clearInterval(timer);
+    };
+  }, [activeBoardScope, localOnly, teamId]);
   const grid = gridBackground(viewport, size);
   const errorNode = inlineError ? nodeMap.get(inlineError.nodeId) : undefined;
   const activeWireMenuWire = wireMenu ? wires.find((w) => w.id === wireMenu.wireId) ?? null : null;
@@ -1631,6 +1694,66 @@ export function BlueprintDesk({ className }: BlueprintDeskProps = {}) {
   };
 
   const handleFileDrop = (event: ReactDragEvent<HTMLDivElement>) => {
+    let scheduleRaw = "";
+    try {
+      if (event.dataTransfer && typeof event.dataTransfer.getData === "function") {
+        scheduleRaw = event.dataTransfer.getData(SCHEDULE_CARD_DRAG_MIME);
+      }
+    } catch {
+      /* 忽略 */
+    }
+    if (scheduleRaw) {
+      try {
+        const schedEv = JSON.parse(scheduleRaw) as Partial<TimelineEvent>;
+        if (schedEv && typeof schedEv.id === "string" && typeof schedEv.title === "string") {
+          event.preventDefault();
+          setFileDropActive(false);
+          const world = toWorldPoint(event.clientX, event.clientY);
+          const startAtMs = typeof schedEv.startAtMs === "number" ? schedEv.startAtMs : Date.now();
+          const endAtMs = typeof schedEv.endAtMs === "number" ? Math.max(startAtMs + 15 * 60_000, schedEv.endAtMs) : startAtMs + 60 * 60_000;
+          const isTimed = resolveScheduleCategory({
+            category: schedEv.category,
+            kind: schedEv.kind,
+            allDay: schedEv.allDay,
+          }) === "schedule";
+          const baseMeta: Record<string, string | number | boolean> = {
+            scheduleEventId: schedEv.id,
+          };
+          const meta = isTimed
+            ? encodeEmbeddedTimeRangeMeta(
+                baseMeta,
+                {
+                  startAtMs,
+                  endAtMs,
+                  ...(schedEv.allDay ? { allDay: true } : {}),
+                  ...(schedEv.originLabel ? { note: schedEv.originLabel } : {}),
+                  ...(schedEv.kind === "fixed_event" ? { locked: true } : {}),
+                },
+                true,
+              )
+            : baseMeta;
+          void useBlueprintStore.getState().createNode({
+            kind: "work",
+            title: schedEv.title,
+            summary: schedEv.summary || schedEv.originLabel || "",
+            dueLabel: isTimed ? formatTimeRangeBadge(startAtMs, endAtMs) : toLocalDateKey(startAtMs),
+            x: Math.round(world.x - 138),
+            y: Math.round(world.y - 48),
+            meta,
+          }).then((created) => {
+            if (!created) return;
+            useScheduleStore.getState().markLinkedNode(schedEv.id!, created.id);
+            useBlueprintStore.getState().select(created.id);
+            useBlueprintStore.getState().pushNotice(`已将「${schedEv.title}」拖入画桌生成万能卡`, "quiet");
+            window.dispatchEvent(new CustomEvent("heming:schedule-card-dropped"));
+          });
+          return;
+        }
+      } catch {
+        /* 忽略无效 JSON */
+      }
+    }
+
     let transferData = "";
     try {
       if (event.dataTransfer && typeof event.dataTransfer.getData === "function") {
@@ -1888,7 +2011,13 @@ export function BlueprintDesk({ className }: BlueprintDeskProps = {}) {
       onDragOver={(event) => {
         const transfer = event.dataTransfer;
         const types = Array.from(transfer?.types ?? []);
-        if (!types.includes("Files") && !types.includes(CANVAS_FILE_DRAG_MIME)) return;
+        if (
+          !types.includes("Files") &&
+          !types.includes(CANVAS_FILE_DRAG_MIME) &&
+          !types.includes(SCHEDULE_CARD_DRAG_MIME)
+        ) {
+          return;
+        }
         event.preventDefault();
         transfer.dropEffect = "copy";
         setFileDropActive(true);
@@ -2039,7 +2168,7 @@ export function BlueprintDesk({ className }: BlueprintDeskProps = {}) {
           onWireSelect={handleWireSelect}
           onWireContextMenu={handleWireContextMenu}
         />
-        {Object.values(collaborators).map((cursor) => (
+        {visibleCollaborators.map((cursor) => (
           <div
             key={cursor.userId}
             className="bp-collab-cursor"

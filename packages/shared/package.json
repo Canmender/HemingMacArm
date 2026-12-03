@@ -1,6 +1,6 @@
 {
   "name": "@heming/shared",
-  "version": "420.4.219",
+  "version": "422.4.219",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -17,5 +17,5 @@
     "vite": "^8.3.5",
     "vitest": "^5.0.5"
   },
-  "hemingVersion": "d.420.4.219.15"
+  "hemingVersion": "d.422.4.219.15"
 }

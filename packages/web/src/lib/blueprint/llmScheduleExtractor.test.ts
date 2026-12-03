@@ -270,4 +270,120 @@ describe("llmScheduleExtractor", () => {
     expect(res).toHaveLength(1);
     expect(res[0]!.title).toBe("软件工程答辩");
   });
+
+  it("将用户自定义身份/姓名/职称/提示词注入系统提示词，并准确解析日程 vs 待办与本人/需报名/指派他人", async () => {
+    const fetchMock = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      const payload = JSON.parse(String(init?.body ?? "{}")) as {
+        messages: Array<{ role: string; content: string }>;
+      };
+      const sys = payload.messages[0]?.content ?? "";
+      expect(sys).toContain("用户自定义身份与判断背景");
+      expect(sys).toContain("张三");
+      expect(sys).toContain("金融2601班班长");
+      expect(sys).toContain("学习委员");
+      expect(sys).toContain("比赛通知默认标记为需报名或转发全班");
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify([
+                  {
+                    title: "学院班长例会",
+                    logSummary: "主楼201开班长例会",
+                    date: "2026-12-03",
+                    startTime: "15:00",
+                    durationMin: 60,
+                    allDay: false,
+                    category: "schedule",
+                    kind: "fixed_event",
+                    involvement: "self",
+                    assignee: null,
+                    status: "confirmed",
+                    priority: 4,
+                    confidence: 0.95,
+                    sourceIndex: 0,
+                  },
+                  {
+                    title: "数学建模竞赛报名",
+                    logSummary: "有意向同学可自愿报名",
+                    date: "2026-12-03",
+                    startTime: null,
+                    durationMin: 30,
+                    allDay: true,
+                    category: "todo",
+                    kind: "flexible_task",
+                    involvement: "signup",
+                    assignee: "有意向同学",
+                    status: "confirmed",
+                    priority: 3,
+                    confidence: 0.9,
+                    sourceIndex: 1,
+                  },
+                  {
+                    title: "收集全班评优材料",
+                    logSummary: "通知各寝室长收齐后汇总",
+                    date: "2026-12-03",
+                    startTime: "18:00",
+                    durationMin: 30,
+                    allDay: false,
+                    category: "todo",
+                    kind: "deadline",
+                    involvement: "delegate",
+                    assignee: "各寝室长",
+                    status: "confirmed",
+                    priority: 5,
+                    confidence: 0.94,
+                    sourceIndex: 2,
+                  },
+                ]),
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    });
+
+    const res = await extractSchedulesWithLlm(
+      [
+        { source: "qq", originLabel: "QQ · 学院通知群", tsSec: 1796100000, text: "12月3日下午3点请各位班长到主楼201开例会" },
+        { source: "qq", originLabel: "QQ · 学院通知群", tsSec: 1796100100, text: "12月3日数学建模竞赛开始报名，有意向同学自愿报名" },
+        { source: "qq", originLabel: "QQ · 班委群", tsSec: 1796100200, text: "12月3日18点前请张三通知各寝室长收集评优材料" },
+      ],
+      {
+        baseUrl: "https://api.example.com/v1",
+        apiKey: "sk-test",
+        model: "deepseek-chat",
+        anchorDate: "2026-12-01",
+        userProfile: {
+          name: "张三",
+          identity: "金融2601班班长",
+          jobTitle: "学习委员",
+          customPrompt: "比赛通知默认标记为需报名或转发全班",
+        },
+      },
+      fetchMock as unknown as typeof fetch,
+    );
+
+    expect(res).toHaveLength(3);
+    const byTitle = new Map(res.map((r) => [r.title, r]));
+    expect(byTitle.get("学院班长例会")).toMatchObject({
+      category: "schedule",
+      involvement: "self",
+      assignee: undefined,
+    });
+    expect(byTitle.get("数学建模竞赛报名")).toMatchObject({
+      category: "todo",
+      involvement: "signup",
+      assignee: "有意向同学",
+      allDay: true,
+    });
+    expect(byTitle.get("收集全班评优材料")).toMatchObject({
+      category: "todo",
+      kind: "deadline",
+      involvement: "delegate",
+      assignee: "各寝室长",
+    });
+  });
 });

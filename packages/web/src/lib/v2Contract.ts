@@ -289,11 +289,21 @@ export interface TeamConventionDTO {
 
 /* ── 实时事件（契约 §3） ──────────────────────────────────────────────── */
 
+export interface TeamBoardDTO {
+  id: string;
+  teamId: string;
+  name: string;
+  isDefault: boolean;
+  cardCount: number;
+  createdAt: string;
+}
+
 export interface BlueprintUpdatedEvent {
   type: "blueprint_updated";
   teamId: string;
+  boardId?: string;
   actorId: string;
-  kind: "node" | "wire";
+  kind: "node" | "wire" | "board" | "snapshot";
   entityId: string;
 }
 
@@ -325,12 +335,75 @@ export interface FriendSignalEvent {
   fromDisplayName: string;
 }
 
+export interface PresenceCursorEvent {
+  type: "presence_cursor";
+  teamId: string;
+  boardId?: string;
+  userId: string;
+  displayName: string;
+  x: number;
+  y: number;
+  mode: "browse" | "drag" | "wire";
+  nodeId?: string;
+  nodeX?: number;
+  nodeY?: number;
+  at?: number;
+}
+
+export interface TeamAvailabilitySlotDTO {
+  startMs: number;
+  endMs: number;
+  durationMin: number;
+}
+
+export interface TeamAvailabilitySegmentDTO {
+  startMs: number;
+  endMs: number;
+  busyCount: number;
+  freeCount: number;
+  freeMemberIds?: string[];
+}
+
+export interface TeamAvailabilityMemberDTO {
+  userId: string;
+  displayName: string;
+}
+
+export interface TeamAvailabilityDayDTO {
+  dateKey: string;
+  dayStartMs: number;
+  dayEndMs: number;
+  allFreeSlots: TeamAvailabilitySlotDTO[];
+  segments: TeamAvailabilitySegmentDTO[];
+  dayFreeMemberIds?: string[];
+}
+
+export interface TeamAvailabilitySnapshotDTO {
+  teamId: string;
+  memberCount: number;
+  syncedMemberCount: number;
+  computedAt: string;
+  version: number;
+  members?: TeamAvailabilityMemberDTO[];
+  days: TeamAvailabilityDayDTO[];
+}
+
+export interface TeamAvailabilityUpdatedEvent {
+  type: "team_availability_updated";
+  teamId: string;
+  version: number;
+  computedAt: string;
+  snapshot?: TeamAvailabilitySnapshotDTO;
+}
+
 export type V2RealtimeEvent =
   | BlueprintUpdatedEvent
   | RadarConflictEvent
   | WorkUnlockedEvent
   | WorkSubmittedEvent
-  | FriendSignalEvent;
+  | FriendSignalEvent
+  | PresenceCursorEvent
+  | TeamAvailabilityUpdatedEvent;
 
 export const V2_EVENT_TYPES: ReadonlySet<string> = new Set<string>([
   "blueprint_updated",
@@ -338,6 +411,8 @@ export const V2_EVENT_TYPES: ReadonlySet<string> = new Set<string>([
   "work_unlocked",
   "work_submitted",
   "friend_signal",
+  "presence_cursor",
+  "team_availability_updated",
 ]);
 
 /* ── 冻结常量与纯格式函数 ─────────────────────────────────────────────── */

@@ -6,10 +6,17 @@
  */
 import { assertAsciiApiKey } from "../apiModelClient.js";
 import { buildCalendarAnchorTable, formatLocalDateTime, redactPiiText } from "./llmScheduleExtractor.js";
-import { encodeScheduleMeta, type ScheduleKind } from "./scheduleEngine.js";
+import {
+  encodeScheduleMeta,
+  normalizeScheduleInvolvement,
+  resolveScheduleCategory,
+  type ScheduleCategory,
+  type ScheduleKind,
+} from "./scheduleEngine.js";
 import { useBlueprintStore } from "../../store/blueprint.js";
 import { useLlmStore } from "../../store/llm.js";
 import { formatClock, toLocalDateKey, useScheduleStore } from "../../store/schedule.js";
+import { formatUserAiProfilePrompt, useUserProfileStore } from "../../store/userProfile.js";
 import { useIslandStore } from "../../store/island.js";
 
 export interface ScreenCapturePayload {
@@ -194,19 +201,23 @@ export async function analyzeScreenCaptureAndAct(
       .map((e) => `- ${toLocalDateKey(e.startAtMs)} ${e.allDay ? "全天" : formatClock(e.startAtMs)} ${e.title}`)
       .join("\n") || "（无）";
 
+  const userProfileSection = formatUserAiProfilePrompt(useUserProfileStore.getState().profile);
   const systemPrompt = [
     `【当前时间】今天是 ${live.dateStr}（${live.weekday}），现在 ${live.timeStr.slice(0, 5)}（时区 ${live.tzOffset}）。`,
     `【未来14天日历对照】${calendarTable}`,
+    ...(userProfileSection ? ["", userProfileSection] : []),
     "",
     "你是「和鸣」桌面截屏识屏助手。用户刚刚在桌面顶置灵动岛点击了「快速截屏」，请你分析当前屏幕内容，严格判断是否需要：",
-    "1. **填入个人日程/日志（createSchedule）**：当屏幕里出现明确的会议通知、考试/答辩/面试时间、作业/材料截止日期（DDL）、明确约定的日程事项，且日期在今天及之后、且不与已有日程重复时填写；否则填 null。",
+    "1. **填入个人日程或待办（createSchedule）**：当屏幕里出现明确的会议通知、考试/答辩/面试时间、作业/材料截止日期（DDL）、明确约定的日程或待办，且日期在今天及之后、且不与已有事项重复时填写；否则填 null。",
+    "   - 区分 category：当天某一具体时间段要做的事填 \"schedule\"（如会议/课程/活动）；当天需要做的事但不绑定具体时间段（如作业/截止DDL/全天待办）填 \"todo\"。",
+    "   - 结合用户身份区分 involvement：本人执行填 \"self\"，需决定是否报名/可选参加填 \"signup\"，需用户转发/组织/指派他人干填 \"delegate\"（并在 assignee 中写明对象）。",
     "2. **创建画桌任务卡片（createCard）**：当屏幕里出现值得拆解跟进的工作任务、需求说明、待办清单、学习资料要点或重要备忘，且不与已有卡片重复时填写；如果是纯休闲娱乐（视频/游戏/广告/空白桌面）则填 null。",
     "3. 如果屏幕内容既有明确时间又有待跟进任务（例如“周四下午3点答辩，需提前准备PPT”），可以同时输出 createSchedule 和 createCard。",
     "",
     "只输出严格合法的 JSON 对象（不要多余解释）：",
     "{",
     '  "summary": "一句话概括屏幕识别结论（≤30字）",',
-    '  "createSchedule": null 或 { "title": "简洁日程标题", "summary": "地点/要求", "date": "YYYY-MM-DD", "startTime": "HH:mm", "durationMin": 60, "kind": "fixed_event|deadline|flexible_task", "priority": 1-5, "allDay": false },',
+    '  "createSchedule": null 或 { "title": "简洁标题", "summary": "地点/要求", "date": "YYYY-MM-DD", "startTime": "HH:mm", "durationMin": 60, "category": "schedule|todo", "kind": "fixed_event|deadline|flexible_task", "involvement": "self|signup|delegate", "assignee": "可选指派或面向群体", "priority": 1-5, "allDay": false },',
     '  "createCard": null 或 { "title": "简洁卡片标题", "summary": "关键要点摘要", "cardType": "universal|todo|sticky", "dueLabel": "可选截止日期" }',
     "}",
   ].join("\n");
@@ -318,6 +329,20 @@ export async function analyzeScreenCaptureAndAct(
         : kind === "deadline"
           ? 30
           : 60;
+    const rawCat =
+      schedObj.category === "schedule" || schedObj.category === "todo"
+        ? (schedObj.category as ScheduleCategory)
+        : undefined;
+    const category = resolveScheduleCategory({
+      category: rawCat,
+      kind,
+      allDay: schedObj.allDay === true,
+    });
+    const involvement = normalizeScheduleInvolvement(schedObj.involvement);
+    const assignee =
+      typeof schedObj.assignee === "string" && schedObj.assignee.trim()
+        ? schedObj.assignee.trim().slice(0, 60)
+        : undefined;
     let ev = useScheduleStore.getState().addManualEvent({
       title,
       summary: typeof schedObj.summary === "string" ? schedObj.summary.trim() : "来自灵动岛截屏识屏",
@@ -325,6 +350,10 @@ export async function analyzeScreenCaptureAndAct(
       startTime,
       durationMin,
       kind,
+      category,
+      involvement,
+      assignee,
+      allDay: schedObj.allDay === true ? true : undefined,
       scope: "personal",
     });
     const prio =

@@ -1,7 +1,7 @@
 # 和鸣 macOS ARM64 端规划总纲（`HemingMacArm`）
 
 > **对齐基准仓**：`D:\Heming`（独立源码仓，单向承接基准仓演进）
-> **对齐基准版本（`syncedBaselineVersion`）**：`d.420.4.219.15`
+> **对齐基准版本（`syncedBaselineVersion`）**：`d.422.4.219.15`
 > **目标平台**：macOS 14 Sonoma+ / Apple Silicon（M1 / M2 / M3 / M4，`arm64`）
 > **已锁定架构**：Electron 45 (arm64) + React 19 + TypeScript + Rust `heming-native` (`aarch64-apple-darwin`)
 > **端定位**：**桌面全功能主节点（Desktop Full Node）**，与 Windows 基准保持 95%+ 功能对齐，同时作为移动端的算力与工具中继宿主。
@@ -29,7 +29,7 @@
 
 ---
 
-## 当前实现状态（2026-12-02）
+## 当前实现状态（2026-12-03）
 
 > 上表为规划目标，本节记录代码仓当下真实落地程度；未标注“已实机验证”的条目仍需 Apple Silicon 真机确认。
 
@@ -40,11 +40,12 @@
 - **Web 适配**：`Cmd` 提示文案、非 macOS 素材守卫跳过、typecheck 先构建 workspace 依赖包。
 - **InfoHub macOS 守卫**：模块加载不再导入 Win32 采集模块；QQNT / 微信本地库采集在 macOS 返回明确降级提示；用户显式配置的 QQ 导出目录仍可导入。
 - **Apple Vision OCR**：`packages/native-core/macos/VisionOCR.swift` 由 `build.rs` 在 macOS 构建时编译为 arm64 CLI 并内嵌进 `heming-native`；其它平台保持空结果优雅降级。
-- **打包与签名脚本**：`scripts/mac/build-mac.mjs` 支持 ad-hoc 与 Developer ID + 公证参数。
+- **打包与签名脚本**：`scripts/mac/build-mac.mjs` 支持 ad-hoc 与 Developer ID + 公证参数；GitHub Actions `macos-latest` 已完成云端 `.dmg` / `.zip` 构建。
+- **d.422 大版本承接**：已同步团队空闲时间协调、云端知识库、课表作息推算、教务浏览器、团队多看板、手机接力等更新，并用三方合并保留 macOS 适配。
 
 ### 未完成 / 降级
 
-- Vision OCR 准确率与耗时、codesign / notarization 尚未验证；`.dmg` 已配置 GitHub Actions `macos-latest` runner 出包（无需自有 Mac），本轮已实跑通过（run `46833551388`），产物 `.dmg` + `.zip` 已下载到 `release/ci/`。
+- Vision OCR 准确率与耗时、Developer ID 签名与 notarization 尚未验证；ad-hoc `.dmg` 已通过 GitHub Actions `macos-latest` 构建。
 - InfoHub 的 EventKit / 提醒事项 / 备忘录目录监听尚未实现；当前仅提供合法导出目录导入与清晰降级。
 - 基准仓在本次工作期间发生变化：本仓锚定 `d.420.4.219.15`，当前 `D:\Heming` 为 `d.418.4.202.15`。**未执行实际同步**，需人工确认版本方向后再运行 `pnpm sync:baseline`。
 - Web 测试仍有 5 个失败、server 测试有 1 个文件失败，均与基准仓当前工作区失败集一致，不属于 macOS 适配回归；已从 macOS 打包门禁中移除，避免阻断出包。

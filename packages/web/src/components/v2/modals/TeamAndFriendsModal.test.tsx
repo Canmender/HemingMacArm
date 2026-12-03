@@ -224,12 +224,37 @@ describe("TeamAndFriendsModal", () => {
     expect(await screen.findByText("成员1已设为管理者。")).toBeInTheDocument();
   });
 
-  it("邀请好友入队后，行内提示邀请进了哪个队", async () => {
+  it("邀请好友入队明确声明目标团队，并支持在行内提示", async () => {
     render(<TeamAndFriendsModal onClose={() => {}} />);
 
-    fireEvent.click(await screen.findByRole("button", { name: "邀请 阿里 加入团队" }));
+    fireEvent.click(await screen.findByRole("button", { name: "邀请 阿里 加入 周三晚班" }));
     await waitFor(() => expect(friendsApi.inviteToTeam).toHaveBeenCalledWith("team-1", "f1"));
     expect(await screen.findByText("已邀请 阿里 加入 周三晚班。")).toBeInTheDocument();
+  });
+
+  it("已同意的历史好友申请不会再出现在待处理列表里", async () => {
+    (friendsApi.requests as Mock).mockResolvedValue({
+      incoming: [
+        { ...incomingRequest, id: "r-accepted", status: "accept" as const },
+        secondRequest,
+      ],
+      outgoing: [
+        {
+          id: "r-out-accepted",
+          fromUserId: "me",
+          fromDisplayName: "我",
+          toUserId: "u7",
+          toDisplayName: "老周",
+          status: "accept" as const,
+          createdAt: "2026-01-04T03:04:05.000Z",
+        },
+      ],
+    });
+    render(<TeamAndFriendsModal onClose={() => {}} />);
+
+    expect(await screen.findByText("阿岚")).toBeInTheDocument();
+    expect(screen.queryByText("小林")).toBeNull();
+    expect(screen.queryByText("老周")).toBeNull();
   });
 
   it("删好友要两步确认：第一下只亮确认，第二下才真的删", async () => {

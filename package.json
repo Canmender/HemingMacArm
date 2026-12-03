@@ -1,20 +1,29 @@
 {
   "name": "heming-mac-arm",
   "private": true,
-  "version": "420.4.219",
-  "hemingVersion": "d.420.4.219.15",
-  "description": "和鸣 macOS ARM64 桌面主节点（独立源码仓，单向承接 D:/Heming）",
+  "version": "422.4.219",
   "scripts": {
     "sync:baseline": "node scripts/sync-baseline.mjs",
     "sync:check": "node scripts/sync-baseline.mjs --dry-run",
     "build": "pnpm -r build",
-    "test": "pnpm -r test",
+    "test": "pnpm -r build && pnpm -r test",
     "typecheck": "pnpm --filter @heming/shared build && pnpm --filter @heming/agent-core build && pnpm -r typecheck",
     "test:darwin": "node --test packages/desktop/platform/darwin/*.test.js packages/desktop/data-root.test.js packages/desktop/path-guard.test.js",
     "build:web": "node scripts/build-desktop-web.mjs",
+    "dist:desktop": "pnpm --filter @heming/desktop build:web && pnpm smoke:desktop && pnpm --filter @heming/desktop dist",
+    "dist:setup": "node scripts/build-setup.mjs",
+    "cli": "tsx packages/cli/src/index.ts",
+    "design:audit": "node scripts/design-audit.mjs",
+    "eval:agent": "node --import tsx scripts/eval-agent.mjs",
+    "eval:bench": "node --import tsx evals/bench/runBench.ts",
+    "version:bump": "node scripts/bump-version.mjs",
+    "version:show": "node scripts/version.mjs",
+    "smoke:desktop": "pnpm --filter @heming/desktop smoke",
+    "docs:check": "node scripts/check-docs.mjs",
+    "dist:server": "node scripts/build-server-package.mjs",
+    "dist:mac": "pnpm --filter @heming/desktop dist:mac",
     "dist:mac:arm64": "pnpm smoke:desktop && node scripts/mac/build-mac.mjs",
-    "test:desktop": "node --test packages/desktop/*.test.js packages/desktop/platform/darwin/*.test.js",
-    "smoke:desktop": "pnpm --filter @heming/desktop smoke"
+    "test:desktop": "node --test packages/desktop/*.test.js packages/desktop/platform/darwin/*.test.js"
   },
   "engines": {
     "node": ">=24",
@@ -25,9 +34,11 @@
       "electron"
     ]
   },
+  "hemingVersion": "d.422.4.219.15",
   "devDependencies": {
     "js-yaml": "^5.5.0",
     "tsx": "^4.23.15"
   },
-  "packageManager": "pnpm@10.33.2"
+  "packageManager": "pnpm@10.33.2",
+  "description": "和鸣 macOS ARM64 桌面主节点（独立源码仓，单向承接 D:/Heming）"
 }

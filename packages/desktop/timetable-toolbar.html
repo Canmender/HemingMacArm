@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline';" />
+  <title>教务系统浏览器</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 64px;
+      overflow: hidden;
+      background: #14161a;
+      color: #f3efe6;
+      font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    }
+    .bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      height: 64px;
+      padding: 0 14px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      background: linear-gradient(180deg, #1b1e24 0%, #14161a 100%);
+    }
+    .nav-group {
+      display: inline-flex;
+      gap: 4px;
+      flex: none;
+    }
+    .icon-btn {
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(255, 255, 255, 0.04);
+      color: #e9e4da;
+      font-size: 14px;
+      cursor: pointer;
+    }
+    .icon-btn:hover:not(:disabled) {
+      background: rgba(255, 255, 255, 0.1);
+      border-color: rgba(255, 255, 255, 0.24);
+    }
+    .icon-btn:disabled {
+      opacity: 0.35;
+      cursor: not-allowed;
+    }
+    .school-badge {
+      flex: none;
+      max-width: 150px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      padding: 5px 10px;
+      border-radius: 999px;
+      background: rgba(91, 189, 138, 0.14);
+      border: 1px solid rgba(91, 189, 138, 0.35);
+      color: #7ee3ad;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .url-input {
+      flex: 1;
+      min-width: 180px;
+      height: 34px;
+      padding: 0 12px;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: rgba(0, 0, 0, 0.32);
+      color: #f5f2eb;
+      font-size: 12.5px;
+      outline: none;
+    }
+    .url-input:focus {
+      border-color: #7ee3ad;
+    }
+    .hint {
+      flex: none;
+      font-size: 11.5px;
+      color: rgba(245, 242, 235, 0.72);
+      white-space: nowrap;
+    }
+    .hint strong {
+      color: #ffcf70;
+      font-weight: 600;
+    }
+    .extract-btn {
+      flex: none;
+      height: 36px;
+      padding: 0 16px;
+      border-radius: 999px;
+      border: 0;
+      background: linear-gradient(135deg, #3fb97c 0%, #2a9d68 100%);
+      color: #ffffff;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      box-shadow: 0 2px 10px rgba(63, 185, 124, 0.35);
+      transition: transform 120ms ease, filter 120ms ease;
+    }
+    .extract-btn:hover:not(:disabled) {
+      filter: brightness(1.08);
+    }
+    .extract-btn:active:not(:disabled) {
+      transform: scale(0.97);
+    }
+    .extract-btn:disabled {
+      opacity: 0.65;
+      cursor: wait;
+    }
+    .status {
+      flex: none;
+      max-width: 190px;
+      font-size: 11.5px;
+      color: #9bb8ff;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .status.is-error {
+      color: #ff8e80;
+    }
+  </style>
+</head>
+<body>
+  <div class="bar">
+    <div class="nav-group">
+      <button type="button" class="icon-btn" id="btn-back" title="后退" disabled>←</button>
+      <button type="button" class="icon-btn" id="btn-forward" title="前进" disabled>→</button>
+      <button type="button" class="icon-btn" id="btn-reload" title="刷新">↻</button>
+    </div>
+    <span class="school-badge" id="school-badge">教务系统</span>
+    <input type="text" class="url-input" id="url-input" placeholder="输入学校教务系统网址后回车跳转…" />
+    <span class="hint" id="hint-text">请先登录并打开<strong>「我的课表」</strong>页面 →</span>
+    <button type="button" class="extract-btn" id="btn-extract">✦ 识别当前页面课表</button>
+    <span class="status" id="status-text"></span>
+  </div>
+  <script>
+    (function () {
+      const api = window.__timetableBar;
+      if (!api) return;
+      const btnBack = document.getElementById("btn-back");
+      const btnForward = document.getElementById("btn-forward");
+      const btnReload = document.getElementById("btn-reload");
+      const schoolBadge = document.getElementById("school-badge");
+      const urlInput = document.getElementById("url-input");
+      const btnExtract = document.getElementById("btn-extract");
+      const statusText = document.getElementById("status-text");
+
+      btnBack.addEventListener("click", () => void api.back());
+      btnForward.addEventListener("click", () => void api.forward());
+      btnReload.addEventListener("click", () => void api.reload());
+
+      urlInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          const val = urlInput.value.trim();
+          if (val) {
+            statusText.classList.remove("is-error");
+            statusText.textContent = "跳转中…";
+            api.navigate(val).catch((err) => {
+              statusText.classList.add("is-error");
+              statusText.textContent = err && err.message ? err.message : "网址无效";
+            });
+          }
+        }
+      });
+
+      btnExtract.addEventListener("click", async () => {
+        btnExtract.disabled = true;
+        statusText.classList.remove("is-error");
+        statusText.textContent = "正在扫描页面课表…";
+        try {
+          const res = await api.capture();
+          statusText.textContent = "已识别（" + res.tableCount + " 个表格），请回和鸣确认";
+        } catch (err) {
+          statusText.classList.add("is-error");
+          statusText.textContent = err && err.message ? err.message : "识别失败";
+        } finally {
+          btnExtract.disabled = false;
+        }
+      });
+
+      api.onState((state) => {
+        if (!state || typeof state !== "object") return;
+        if (state.schoolName) schoolBadge.textContent = state.schoolName;
+        if (document.activeElement !== urlInput && typeof state.url === "string") {
+          urlInput.value = state.url;
+        }
+        btnBack.disabled = !state.canGoBack;
+        btnForward.disabled = !state.canGoForward;
+        if (state.error) {
+          statusText.classList.add("is-error");
+          statusText.textContent = state.error;
+        } else if (state.loading) {
+          statusText.classList.remove("is-error");
+          statusText.textContent = "加载中…";
+        } else if (statusText.textContent === "加载中…" || statusText.textContent === "跳转中…") {
+          statusText.textContent = "";
+        }
+      });
+
+      void api.ready();
+    })();
+  </script>
+</body>
+</html>

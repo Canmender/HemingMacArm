@@ -261,6 +261,8 @@ export interface ExecutionSendOptions {
   taskId?: string;
   attachment?: TurnAttachment;
   roundWindow?: number;
+  /** 手机入站消息触发的明文接力：本轮回复发明文帧，供未实现 E2E 的手机端阅读。 */
+  plainOutput?: boolean;
 }
 
 export interface ExecutionRunnerOptions {
@@ -273,7 +275,7 @@ export interface ExecutionRunnerOptions {
 
 /** 引擎对 UI 暴露的稳定接口。 */
 export interface ExecutionRunner {
-  startRun(mentions: ExecutionMention[], text: string, taskId?: string, attachment?: TurnAttachment, roundWindow?: number): void;
+  startRun(mentions: ExecutionMention[], text: string, taskId?: string, attachment?: TurnAttachment, roundWindow?: number, plainOutput?: boolean): void;
   send(text: string, opts?: ExecutionSendOptions): void;
   stop(): void;
   streaming: boolean;
@@ -299,6 +301,7 @@ function runTurn(
   taskId?: string,
   attachment?: TurnAttachment,
   roundWindow?: number,
+  plainOutput = false,
 ): void {
   const {
     setSendNotice,
@@ -364,8 +367,9 @@ function runTurn(
     unmountingRef,
   } = host;
 
-  // 无 subtle：触发端无法封 chunk/finish——拦截不启动（硬验收⑤：不降级明文回复）
-  if (!hasSubtle()) {
+  // 明文接力（手机入站触发）：本轮刻意发明文帧，不需要本机 E2E 密钥。
+  // 普通桌面自发消息仍保持「无 subtle 不启动」的硬约束。
+  if (!plainOutput && !hasSubtle()) {
     setSendNotice(NO_E2E_NOTICE);
     return;
   }
@@ -568,6 +572,43 @@ function runTurn(
       // 否则 agentStream 的 chunk/finish/fallback 帧会打到没有 WS 的环境里。
       send: (e) => {
         if (guestMode) return;
+        // 明文接力： seal* 把明文借道放在 cipher 字段；这里还原成服务端接受的
+        // 明文 agent_* 帧（必须去掉 cipher/chainKid/n，否则 schema 以「密文夹带」拒绝）。
+        if (plainOutput && "cipher" in e && typeof e.cipher === "string") {
+          const text = e.cipher;
+          if (e.type === "agent_chunk") {
+            wsHandleRef.current?.send({
+              type: "agent_chunk",
+              conversationId: e.conversationId,
+              agentId: e.agentId,
+              streamId: e.streamId,
+              text,
+              ...(e.index !== undefined ? { index: e.index } : {}),
+            });
+            return;
+          }
+          if (e.type === "agent_finish") {
+            wsHandleRef.current?.send({
+              type: "agent_finish",
+              conversationId: e.conversationId,
+              agentId: e.agentId,
+              streamId: e.streamId,
+              text,
+            });
+            return;
+          }
+          if (e.type === "agent_error") {
+            wsHandleRef.current?.send({
+              type: "agent_error",
+              conversationId: e.conversationId,
+              agentId: e.agentId,
+              streamId: e.streamId,
+              code: e.code,
+              message: text,
+            });
+            return;
+          }
+        }
         wsHandleRef.current?.send(e);
       },
       // 路由层（d.48）：编排层不理解候选链，只在装配处换成 routed 版本；
@@ -599,6 +640,8 @@ function runTurn(
       // E2E 流式（硬验收④）：chunk 走 chunkAad（convId+streamId+index）信封、
       // finish 全文进信封——由 agentStream 统一串行上行，加密失败跳过/报错不发明文。
       sealChunk: async (streamId, index, delta) => {
+        // 明文接力：cipher 只是运输容器，发送层会还原成 text。
+        if (plainOutput) return { cipher: delta };
         // 本机模式没有收件人：返回占位封条让编排层保持「已上行走」的路径，
         // 真正的发送由上面的空操作 send 吞掉；返回 null 会让该片被跳过。
         if (guestMode) return { cipher: "local" };
@@ -613,6 +656,7 @@ function runTurn(
         return { cipher: ev.cipher, chainKid: ev.chainKid, n: ev.n };
       },
       sealFinish: async (full) => {
+        if (plainOutput) return { cipher: full };
         // 同上：finish 必须返回真值，否则 agentStream 会把成功的一轮判成 error，
         // 丢掉 finalText（本机消息也就无从落盘）。
         if (guestMode) return { cipher: "local" };
@@ -628,6 +672,7 @@ function runTurn(
       // fix round 2：登记出站箱——本机触发的错误经 WS 回声没有 recv 链可解，
       // 只能按链索引取回明文；不登记则回声恒降级为通用文案（丢失真实错误原因）。
       sealError: async (streamId, message) => {
+        if (plainOutput) return { cipher: message };
         if (guestMode) return { cipher: "local" };
         const members = await resolveMembers();
         const plain: PlainEnvelope = { kind: "error", text: message };
@@ -1674,15 +1719,31 @@ export function useExecutionRunner(options: ExecutionRunnerOptions): ExecutionRu
   }
 
   const startRun = useCallback(
-    (mentions: ExecutionMention[], text: string, taskId?: string, runAttachment?: TurnAttachment, roundWindow?: number) => {
-      runTurn(hostRef.current, signalsRef.current as EngineSignals, mentions, text, taskId, runAttachment, roundWindow);
+    (
+      mentions: ExecutionMention[],
+      text: string,
+      taskId?: string,
+      runAttachment?: TurnAttachment,
+      roundWindow?: number,
+      plainOutput?: boolean,
+    ) => {
+      runTurn(
+        hostRef.current,
+        signalsRef.current as EngineSignals,
+        mentions,
+        text,
+        taskId,
+        runAttachment,
+        roundWindow,
+        plainOutput,
+      );
     },
     [],
   );
 
   const send = useCallback(
     (text: string, opts?: ExecutionSendOptions) => {
-      startRun(opts?.mentions ?? [], text, opts?.taskId, opts?.attachment, opts?.roundWindow);
+      startRun(opts?.mentions ?? [], text, opts?.taskId, opts?.attachment, opts?.roundWindow, opts?.plainOutput);
     },
     [startRun],
   );

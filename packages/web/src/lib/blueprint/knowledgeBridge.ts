@@ -1,5 +1,7 @@
 import type { BlueprintNodeDTO } from "../v2Contract.js";
+import { createTeamKnowledge } from "../api.js";
 import { useBlueprintStore } from "../../store/blueprint.js";
+import { useTeamKnowledgeStore } from "../team/teamKnowledgeStore.js";
 import { useVaultStore } from "../vault/store.js";
 import { parseStickyNotes } from "./stickyNotes.js";
 import { parseAttachedTodos } from "./todoItems.js";
@@ -139,4 +141,32 @@ export async function captureCardToKnowledge(
   });
   useBlueprintStore.getState().pushNotice(`已收录「${node.title}」到知识库：${rel}`, "quiet");
   return { ok: true, rel };
+}
+
+/** 将当前画桌选中的卡片一键收录到指定团队的云端知识库，并写回溯源关联。 */
+export async function captureCardToCloudKnowledge(
+  teamId: string,
+  node: BlueprintNodeDTO,
+  boardName?: string,
+): Promise<{ ok: boolean; docId?: string; error?: string }> {
+  if (!teamId) {
+    return { ok: false, error: "请先加入或选择一个团队" };
+  }
+  try {
+    const markdown = formatCardToMarkdown(node, boardName);
+    const title = node.title.trim().slice(0, 120) || "未命名卡片";
+    const doc = await createTeamKnowledge(teamId, {
+      title,
+      content: markdown.slice(0, 20000),
+      docType: "doc",
+    });
+    useTeamKnowledgeStore.getState().upsertLocalDoc(doc);
+    await useBlueprintStore.getState().updateNode(node.id, {
+      meta: { ...(node.meta ?? {}), knowledgeDocId: doc.id, knowledgeTitle: title },
+    });
+    useBlueprintStore.getState().pushNotice(`已收录「${title}」到云端知识库`, "quiet");
+    return { ok: true, docId: doc.id };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "收录到云端知识库失败" };
+  }
 }

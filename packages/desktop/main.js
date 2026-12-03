@@ -1,5 +1,5 @@
 "use strict";
-const { app, BrowserWindow, Menu, Tray, nativeImage, dialog, shell, screen, desktopCapturer, ipcMain, Notification, protocol, net, nativeTheme, globalShortcut, systemPreferences } = require("electron");
+const { app, BrowserWindow, WebContentsView, Menu, Tray, nativeImage, dialog, shell, screen, desktopCapturer, ipcMain, Notification, protocol, net, nativeTheme, globalShortcut, systemPreferences } = require("electron");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -42,6 +42,7 @@ const darwinIsland = require("./platform/darwin/island");
 const darwinScreenCapture = require("./platform/darwin/screen-capture");
 const darwinPowerSave = require("./platform/darwin/power-save");
 const { captureScreenJpeg } = require("./screen-capture");
+const { registerTimetableBrowserIpc } = require("./timetable-browser");
 
 
 const pkg = require("./package.json");
@@ -211,6 +212,10 @@ const TRUSTED_CHANNELS = [
   "island:sync-snapshot",
   "island:set-preferences",
   "island:get-preferences",
+  // 教务系统内置课表识别浏览器
+  "timetable:open-browser",
+  "timetable:capture",
+  "timetable:close-browser",
 ];
 
 // ── 崩溃兜底（d.30 · P0-4）─────────────────────────────────────────────
@@ -1330,6 +1335,7 @@ if (!gotLock) {
       win.webContents.send("island:snapshot", snapshot);
     },
     sendToMain: (channel, payload) => postToMainWindow(channel, payload),
+    focusMainWindow: () => showMainWindowFromTray(),
     getDisplays: () => screen.getAllDisplays(),
     getCursorPoint: () => screen.getCursorScreenPoint(),
     setInterval,
@@ -1469,6 +1475,16 @@ if (!gotLock) {
     if (payload && payload.type === "island:screen-capture") {
       islandBridge.setInteractive(false);
       void captureScreenForIsland();
+      return;
+    }
+    const isNavAction = payload && typeof payload.type === "string" && payload.type.startsWith("nav:");
+    if (isNavAction && (!mainWindow || mainWindow.isDestroyed())) {
+      showMainWindowFromTray();
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.once("did-finish-load", () => {
+          islandBridge.receiveAction(payload);
+        });
+      }
       return;
     }
     islandBridge.receiveAction(payload);
@@ -1940,8 +1956,9 @@ function showMainWindowFromTray() {
   }
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
+  if (typeof mainWindow.moveTop === "function") mainWindow.moveTop();
   mainWindow.focus();
-  islandBridge.refresh();
+  if (islandBridge) islandBridge.refresh();
 }
 
 function requestQuickCreateCardFromTray() {
@@ -2129,6 +2146,14 @@ app.whenReady().then(() => {
       if (result.updated) infohubBridge?.stop({ killDelayMs: 0, silent: true });
       return result;
     });
+    const timetableBrowser = registerTimetableBrowserIpc({
+      ipcMain,
+      secureIpc,
+      guardIpc,
+      BrowserWindow,
+      WebContentsView,
+      getMainWindow: () => mainWindow,
+    });
     createWindow();
     setupApplicationTray();
 
@@ -2150,6 +2175,7 @@ app.whenReady().then(() => {
     app.on("before-quit", () => {
       if (process.platform === "darwin") darwinPowerSave.releaseAll();
       isQuitting = true;
+      timetableBrowser.close();
       islandBridge.stop();
       islandBridge.destroy();
       if (appTray) {

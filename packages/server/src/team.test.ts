@@ -1137,11 +1137,11 @@ describe("错误契约（T2-12）", () => {
     expect(res.body).toEqual({ error: "请求体不是合法 JSON" });
   });
 
-  it("超过 8mb 的请求体返回 413 中文", async () => {
+  it("超过 24mb 的请求体返回 413 中文", async () => {
     const res = await request(app)
       .post("/api/team/activities")
       .set("Content-Type", "application/json")
-      .send({ items: [], pad: "x".repeat(9 * 1024 * 1024) });
+      .send({ items: [], pad: "x".repeat(25 * 1024 * 1024) });
     expect(res.status).toBe(413);
     expect(res.body).toEqual({ error: "请求体太大" });
   });

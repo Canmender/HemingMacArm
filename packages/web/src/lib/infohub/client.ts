@@ -466,12 +466,22 @@ export function importTimetable(
 }
 
 export function expandTimetable(
-  params: { courses: Array<Record<string, unknown>>; semesterStartMonday: string; targetWeek: number },
+  params: {
+    courses: Array<Record<string, unknown>>;
+    semesterStartMonday: string;
+    targetWeek?: number;
+    startWeek?: number;
+    endWeek?: number;
+    sectionTimes?: Record<number, [string, string]>;
+  },
   config: InfohubConfig = {},
 ): Promise<{
   slots: Array<{
     courseName: string;
     weekNum: number;
+    dayOfWeek?: number;
+    startSection?: number;
+    endSection?: number;
     startAtMs: number;
     endAtMs: number;
     classroom?: string;

@@ -256,9 +256,15 @@ export function TimeRangeCard({
               <strong className="bp-time-card-badge" data-testid="time-range-badge">
                 {formatTimeRangeBadge(range.startAtMs, range.endAtMs)}
               </strong>
-              <span className="bp-time-card-duration">
-                {range.allDay ? "全天" : formatDurationLabel(range.startAtMs, range.endAtMs)}
-              </span>
+            </div>
+            <span className="bp-time-card-duration">
+              {range.allDay ? "全天" : formatDurationLabel(range.startAtMs, range.endAtMs)}
+            </span>
+          </div>
+          <div className="bp-time-card-footer">
+            <div className="bp-time-card-meta-row">
+              {range.locked ? <span className="bp-time-card-lock-pill">已锁定</span> : null}
+              {range.note ? <span className="bp-time-card-note" title={range.note}>{range.note}</span> : null}
             </div>
             <div className="bp-time-card-actions">
               <button
@@ -290,12 +296,6 @@ export function TimeRangeCard({
               </button>
             </div>
           </div>
-          {range.note || range.locked ? (
-            <div className="bp-time-card-meta-row">
-              {range.locked ? <span className="bp-time-card-lock-pill">已锁定</span> : null}
-              {range.note ? <span className="bp-time-card-note">{range.note}</span> : null}
-            </div>
-          ) : null}
         </div>
       ) : null}
     </div>

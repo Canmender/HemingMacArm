@@ -1,6 +1,6 @@
 {
   "name": "@heming/desktop",
-  "version": "420.4.219",
+  "version": "422.4.219",
   "private": true,
   "main": "main.js",
   "scripts": {
@@ -8,8 +8,8 @@
     "start": "electron .",
     "dist": "node ../../scripts/build-desktop-web.mjs && node ../../scripts/build-desktop.mjs --win nsis zip",
     "build:web": "node ../../scripts/build-desktop-web.mjs",
-    "typecheck": "node --check data-root.js && node --check main.js && node --check window-state.js && node --check secure-origins.js && node --check app-config.js && node --check splash-config.js && node --check splash-lifecycle.js && node --check splash-preload.js && node --check app-protocol.js && node --check title-bar.js && node --check mcp-stdio.js && node --check child-kill.js && node --check app-version.js && node --check auto-update.js && node --check update-helper.js && node --check bundled-runtime.js && node --check local-runtime.js && node --check wiki-fs.js && node --check vault-fs.js && node --check vault-watch.js && node --check chart-fs.js && node --check export-fs.js && node --check notify-bridge.js && node --check local-schedule-engine.js && node --check infohub-bridge.js && node --check http-bridge.js && node --check infohub-engine.js && node --check module-package.js && node --check module-store.js && node --check module-download.js && node --check infohub-engine.js && node --check crash-log.js && node --check csp-report.js && node --check secret-store.js && node --check sessionlog-store.js && node --check shell-run.js && node --check smoke.js && node --check smoke/main.js && node --check island-window.js && node --check island-bridge.js && node --check island-preload.js && node --check screen-capture.js && node --check preload.js && node --check platform/darwin/paths.js && node --check platform/darwin/data-root.js && node --check platform/darwin/shell-env.js && node --check platform/darwin/process-group.js && node --check platform/darwin/island.js && node --check platform/darwin/menu.js && node --check platform/darwin/screen-capture.js && node --check platform/darwin/power-save.js",
-    "test": "node --check data-root.js && node --check main.js && node --check window-state.js && node --check secure-origins.js && node --check app-config.js && node --check splash-config.js && node --check splash-lifecycle.js && node --check splash-preload.js && node --check app-protocol.js && node --check title-bar.js && node --check mcp-stdio.js && node --check child-kill.js && node --check app-version.js && node --check auto-update.js && node --check update-helper.js && node --check bundled-runtime.js && node --check local-runtime.js && node --check wiki-fs.js && node --check vault-fs.js && node --check vault-watch.js && node --check chart-fs.js && node --check export-fs.js && node --check notify-bridge.js && node --check local-schedule-engine.js && node --check infohub-bridge.js && node --check http-bridge.js && node --check infohub-engine.js && node --check crash-log.js && node --check csp-report.js && node --check secret-store.js && node --check sessionlog-store.js && node --check shell-run.js && node --check smoke.js && node --check smoke/main.js && node --check island-window.js && node --check island-bridge.js && node --check island-preload.js && node --check screen-capture.js && node --check preload.js && node --test data-root.test.js && node --test app-protocol.test.js && node --test app-version.test.js && node --test auto-update.test.js && node --test update-helper.test.js && node --test bundled-runtime.test.js && node --test changelog-sync.test.js && node --test chart-fs.test.js && node --test child-kill.test.js && node --test crash-log.test.js && node --test csp-report.test.js && node --test secret-store.test.js && node --test export-fs.test.js && node --test path-guard.test.js && node --test file-fs.test.js && node --test shell-run.test.js && node --test wiki-fs.test.js && node --test vault-fs.test.js && node --test local-schedule-engine.test.js && node --test infohub-bridge.test.js && node --test http-bridge.test.js && node --test infohub-engine.test.js && node --check module-package.js && node --check module-store.js && node --check module-download.js && node --check infohub-engine.js && node --test module-package.test.js && node --test module-store.test.js && node --test module-download.test.js && node --test sessionlog-store.test.js && node --test main.test.js && node --test local-runtime.test.js && node --test mcp-stdio.test.js && node --test notify-bridge.test.js && node --test notify-bridge.stress.test.js && node --test island-window.test.js && node --test island-bridge.test.js && node --test screen-capture.test.js && node --test preload.test.js && node --test secure-origins.test.js && node --test splash-lifecycle.test.js && node --test splash.test.js && node --test title-bar.test.js && node --test version-sync.test.js && node --test window-state.test.js && node --test package-files.test.js && node --test wordmark-drift.test.js && node --test smoke-script.test.js && node --test menu-shell.test.js && node --test quickask-scope.test.js",
+    "typecheck": "node --check data-root.js && node --check main.js && node --check window-state.js && node --check secure-origins.js && node --check app-config.js && node --check splash-config.js && node --check splash-lifecycle.js && node --check splash-preload.js && node --check app-protocol.js && node --check title-bar.js && node --check mcp-stdio.js && node --check child-kill.js && node --check app-version.js && node --check auto-update.js && node --check update-helper.js && node --check bundled-runtime.js && node --check local-runtime.js && node --check wiki-fs.js && node --check vault-fs.js && node --check vault-watch.js && node --check chart-fs.js && node --check export-fs.js && node --check notify-bridge.js && node --check local-schedule-engine.js && node --check infohub-bridge.js && node --check http-bridge.js && node --check infohub-engine.js && node --check module-package.js && node --check module-store.js && node --check module-download.js && node --check infohub-engine.js && node --check crash-log.js && node --check csp-report.js && node --check secret-store.js && node --check sessionlog-store.js && node --check shell-run.js && node --check smoke.js && node --check smoke/main.js && node --check island-window.js && node --check island-bridge.js && node --check island-preload.js && node --check screen-capture.js && node --check timetable-browser.js && node --check timetable-bar-preload.js && node --check preload.js && node --check platform/darwin/paths.js && node --check platform/darwin/data-root.js && node --check platform/darwin/shell-env.js && node --check platform/darwin/process-group.js && node --check platform/darwin/island.js && node --check platform/darwin/menu.js && node --check platform/darwin/screen-capture.js && node --check platform/darwin/power-save.js",
+    "test": "node --check data-root.js && node --check main.js && node --check window-state.js && node --check secure-origins.js && node --check app-config.js && node --check splash-config.js && node --check splash-lifecycle.js && node --check splash-preload.js && node --check app-protocol.js && node --check title-bar.js && node --check mcp-stdio.js && node --check child-kill.js && node --check app-version.js && node --check auto-update.js && node --check update-helper.js && node --check bundled-runtime.js && node --check local-runtime.js && node --check wiki-fs.js && node --check vault-fs.js && node --check vault-watch.js && node --check chart-fs.js && node --check export-fs.js && node --check notify-bridge.js && node --check local-schedule-engine.js && node --check infohub-bridge.js && node --check http-bridge.js && node --check infohub-engine.js && node --check crash-log.js && node --check csp-report.js && node --check secret-store.js && node --check sessionlog-store.js && node --check shell-run.js && node --check smoke.js && node --check smoke/main.js && node --check island-window.js && node --check island-bridge.js && node --check island-preload.js && node --check screen-capture.js && node --check timetable-browser.js && node --check timetable-bar-preload.js && node --check preload.js && node --test data-root.test.js && node --test app-protocol.test.js && node --test app-version.test.js && node --test auto-update.test.js && node --test update-helper.test.js && node --test bundled-runtime.test.js && node --test changelog-sync.test.js && node --test chart-fs.test.js && node --test child-kill.test.js && node --test crash-log.test.js && node --test csp-report.test.js && node --test secret-store.test.js && node --test export-fs.test.js && node --test path-guard.test.js && node --test file-fs.test.js && node --test shell-run.test.js && node --test wiki-fs.test.js && node --test vault-fs.test.js && node --test local-schedule-engine.test.js && node --test infohub-bridge.test.js && node --test http-bridge.test.js && node --test infohub-engine.test.js && node --check module-package.js && node --check module-store.js && node --check module-download.js && node --check infohub-engine.js && node --test module-package.test.js && node --test module-store.test.js && node --test module-download.test.js && node --test sessionlog-store.test.js && node --test main.test.js && node --test local-runtime.test.js && node --test mcp-stdio.test.js && node --test notify-bridge.test.js && node --test notify-bridge.stress.test.js && node --test island-window.test.js && node --test island-bridge.test.js && node --test screen-capture.test.js && node --test timetable-browser.test.js && node --test preload.test.js && node --test secure-origins.test.js && node --test splash-lifecycle.test.js && node --test splash.test.js && node --test title-bar.test.js && node --test version-sync.test.js && node --test window-state.test.js && node --test package-files.test.js && node --test wordmark-drift.test.js && node --test smoke-script.test.js && node --test menu-shell.test.js && node --test quickask-scope.test.js",
     "smoke": "node smoke.js",
     "dist:mac": "node ../../scripts/build-desktop.mjs --mac pkg --arm64 --publish never",
     "dist:mac:arm64": "node ../../scripts/build-desktop.mjs --mac pkg --arm64 --publish never"
@@ -93,7 +93,10 @@
       "plugin-package.js",
       "plugin-tar.js",
       "plugin-signature.js",
-      "plugin-window.js"
+      "plugin-window.js",
+      "timetable-browser.js",
+      "timetable-bar-preload.js",
+      "timetable-toolbar.html"
     ],
     "afterPack": "./scripts/after-mac-pack.js",
     "extraResources": [
@@ -162,11 +165,15 @@
       "target": [
         {
           "target": "dmg",
-          "arch": ["arm64"]
+          "arch": [
+            "arm64"
+          ]
         },
         {
           "target": "zip",
-          "arch": ["arm64"]
+          "arch": [
+            "arm64"
+          ]
         }
       ],
       "artifactName": "和鸣-${env.HEMING_APP_VERSION}-${arch}.${ext}"
@@ -200,7 +207,7 @@
       ]
     }
   },
-  "hemingVersion": "d.420.4.219.15",
-  "shortVersion": "420.4.219.15",
-  "shortVersionWindows": "420.4.219.15"
+  "hemingVersion": "d.422.4.219.15",
+  "shortVersion": "422.4.219.15",
+  "shortVersionWindows": "422.4.219.15"
 }

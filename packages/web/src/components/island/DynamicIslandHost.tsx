@@ -8,6 +8,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { WorkspaceTeam } from "@heming/shared";
 import { fetchWorkspaceTeams } from "../../lib/api.js";
+import { friendsApi } from "../../lib/v2Api.js";
+import type { FriendDTO, FriendRequestDTO } from "../../lib/v2Contract.js";
 import {
   expandTimetable,
   importTimetable,
@@ -15,6 +17,7 @@ import {
   onInfohubEvent,
 } from "../../lib/infohub/client.js";
 import { extractSchedulesWithLlm } from "../../lib/blueprint/llmScheduleExtractor.js";
+import { useUserProfileStore } from "../../store/userProfile.js";
 import { encodeScheduleMeta } from "../../lib/blueprint/scheduleEngine.js";
 import { formatTimeRangeBadge } from "../../lib/blueprint/timeRangeCard.js";
 import { useLlmStore } from "../../store/llm.js";
@@ -34,6 +37,8 @@ import {
 } from "../../lib/island/labels.js";
 import type { IslandActivity, IslandRemoteAction } from "../../lib/island/types.js";
 import { useBlueprintStore } from "../../store/blueprint.js";
+import { useAuthStore } from "../../store/auth.js";
+import { useSocialStore } from "../../store/social.js";
 import {
   useIslandPreferences,
   useIslandSnapshot,
@@ -47,7 +52,12 @@ import {
 import { STAMP_DRAG_MIME, type BlueprintStamp } from "../blueprint/BlueprintNodeCard.js";
 import { IslandExpandedView } from "./IslandExpandedView.js";
 import { IslandTimelinePanel } from "./IslandTimelinePanel.js";
+import { TeamAvailabilityPanel } from "./TeamAvailabilityPanel.js";
+import { TimetableImportModal } from "./TimetableImportModal.js";
+import { onTimetableBrowserExtracted } from "../../lib/timetable/bridge.js";
+import type { ExtractedTimetablePayload } from "../../lib/timetable/parser.js";
 import { usePipelineProcessStore } from "../../store/pipelineProcess.js";
+import { useTeamAvailabilityStore } from "../../store/teamAvailability.js";
 import "../../styles/v2-island.css";
 
 function CalendarIcon() {
@@ -114,16 +124,21 @@ export function DynamicIslandHost() {
   const now = useIslandStore((state) => state.now);
   const notices = useBlueprintStore((state) => state.notices);
   const dismissNotice = useBlueprintStore((state) => state.dismissNotice);
+  const teamId = useBlueprintStore((state) => state.teamId);
   const teamName = useBlueprintStore((state) => state.teamName);
   const localOnly = useBlueprintStore((state) => state.localOnly);
   const personalBoards = useBlueprintStore((state) => state.personalBoards);
+  const teamBoards = useBlueprintStore((state) => state.teamBoards ?? []);
   const activeBoardId = useBlueprintStore((state) => state.activeBoardId);
   const activeBoardScope = useBlueprintStore((state) => state.activeBoardScope);
   const members = useBlueprintStore((state) => state.members);
+  const collaborators = useBlueprintStore((state) => state.collaborators ?? {});
+  const followedUserId = useBlueprintStore((state) => state.followedUserId);
   const nodes = useBlueprintStore((state) => state.nodes);
   const wires = useBlueprintStore((state) => state.wires);
   const spotlightUserId = useBlueprintStore((state) => state.spotlightUserId);
   const topMenuRequest = useBlueprintStore((state) => state.topMenuRequest);
+  const currentUserId = useAuthStore((state) => state.user?.id ?? null);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const clusterRef = useRef<HTMLDivElement | null>(null);
@@ -137,6 +152,11 @@ export function DynamicIslandHost() {
   const [hoverHint, setHoverHint] = useState(false);
   const [announcement, setAnnouncement] = useState("");
   const [teams, setTeams] = useState<WorkspaceTeam[]>([]);
+  const authToken = useAuthStore((state) => state.token);
+  const socialTeams = useSocialStore((state) => state.teams);
+  const socialFriends = useSocialStore((state) => state.friends);
+  const socialIncoming = useSocialStore((state) => state.incoming);
+  const socialSnapshots = useSocialStore((state) => state.teamSnapshots);
   const [transferDrag, setTransferDrag] = useState<TransferDragState | null>(null);
   const [fileTransferDrag, setFileTransferDrag] = useState<CanvasFileDragPayload | null>(null);
   const [closing, setClosing] = useState(false);
@@ -144,9 +164,14 @@ export function DynamicIslandHost() {
   const [menuClosing, setMenuClosing] = useState(false);
   const menuCloseTimerRef = useRef<number | null>(null);
   const [newBoardName, setNewBoardName] = useState("");
+  const [newTeamBoardName, setNewTeamBoardName] = useState("");
+  const [timetableModalOpen, setTimetableModalOpen] = useState(false);
+  const [pendingTimetablePayload, setPendingTimetablePayload] = useState<ExtractedTimetablePayload | null>(null);
+  const [islandBusyId, setIslandBusyId] = useState<string | null>(null);
   const [teamSearch, setTeamSearch] = useState("");
   const scheduleEvents = useScheduleStore((state) => state.events);
-  const activeModelId = useLlmStore((state) => state.models[0]?.id ?? "");
+  const teamAvailability = useTeamAvailabilityStore((s) => (teamId ? s.snapshotsByTeam[teamId] : undefined));
+  const todayTeamFreeCount = activeBoardScope === "team" ? (teamAvailability?.days[0]?.allFreeSlots.length ?? 0) : 0;
   const syncingLogs = usePipelineProcessStore((state) => state.syncing);
   const lastSyncedLabel = usePipelineProcessStore((state) => state.lastSyncedLabel);
   const pipelineProgress = usePipelineProcessStore((state) => state.progress);
@@ -181,29 +206,78 @@ export function DynamicIslandHost() {
   }, [appendProcessStep]);
 
   const loadTeams = useCallback(() => {
+    if (useAuthStore.getState().token) {
+      void useSocialStore.getState().refreshAll();
+    }
     void fetchWorkspaceTeams()
       .then((res) => setTeams(res.teams))
       .catch(() => undefined);
   }, []);
 
+  useEffect(() => {
+    if (!authToken) return;
+    void useSocialStore.getState().refreshAll();
+  }, [authToken]);
+
+  // 监听教务系统浏览器窗口点击「✦ 识别当前页面课表」回传数据，自动打开课表确认浮窗
+  useEffect(() => {
+    return onTimetableBrowserExtracted((payload) => {
+      setPendingTimetablePayload(payload);
+      setTimetableModalOpen(true);
+    });
+  }, []);
+
+  const effectiveTeams = socialTeams.length > 0 ? socialTeams : teams;
+  const availabilityTeams = useMemo<WorkspaceTeam[]>(() => {
+    if (effectiveTeams.length > 0) return effectiveTeams;
+    if (activeBoardScope === "team" && !localOnly && teamId) {
+      return [{ id: teamId, name: teamName || "当前团队", goal: "", ownerId: "", createdAt: "", updatedAt: "" }];
+    }
+    return [];
+  }, [activeBoardScope, effectiveTeams, localOnly, teamId, teamName]);
+
+  useEffect(() => {
+    if (!authToken || availabilityTeams.length === 0) return;
+    void useTeamAvailabilityStore.getState().loadAllTeamsAvailability(
+      availabilityTeams.map((t) => t.id),
+      { days: 7 },
+    );
+  }, [authToken, availabilityTeams]);
+  const effectiveMembers = useMemo(() => {
+    if (localOnly || activeBoardScope !== "team") return members;
+    const snap = teamId ? socialSnapshots[teamId] : undefined;
+    if (!snap) return members;
+    const onlineById = new Map(snap.members.map((m) => [m.user.id, Boolean(m.online)]));
+    const friendOnlineById = new Map(socialFriends.map((f) => [f.userId, Boolean(f.online)]));
+    return members.map((member) => ({
+      ...member,
+      online: onlineById.get(member.userId) ?? friendOnlineById.get(member.userId) ?? member.online,
+    }));
+  }, [activeBoardScope, localOnly, members, socialFriends, socialSnapshots, teamId]);
+
+  const onlineFriendsList = useMemo(
+    () => socialFriends.filter((f) => f.online),
+    [socialFriends],
+  );
+
   const presence = useMemo<IslandPresence>(() => {
-    const onlineCount = members.filter((member) => member.online).length;
+    const onlineCount = effectiveMembers.filter((member) => member.online).length;
     const personalName =
       personalBoards.find((board) => board.id === activeBoardId)?.name ?? "个人看板（默认）";
     return {
       kind: localOnly ? "personal" : "team",
       spaceName: localOnly ? personalName : teamName,
       onlineCount,
-      memberCount: members.length,
+      memberCount: effectiveMembers.length,
       pendingSeals: nodes.filter((node) => node.status === "in_review").length,
       cardCount: nodes.length,
-      members: members.map((member) => ({
+      members: effectiveMembers.map((member) => ({
         userId: member.userId,
         displayName: member.displayName,
         online: member.online,
       })),
     };
-  }, [activeBoardId, localOnly, members, nodes, personalBoards, teamName]);
+  }, [activeBoardId, effectiveMembers, localOnly, nodes, personalBoards, teamName]);
 
   const expanded = snapshot.presentation === "expanded" && snapshot.primary !== null;
 
@@ -323,8 +397,9 @@ export function DynamicIslandHost() {
       if (target) {
         const scope: "team" | "personal" = target.dataset.boardDropScope === "team" ? "team" : "personal";
         const id = target.dataset.boardDropId;
+        const boardId = target.dataset.boardDropSubboardId;
         if (id) {
-          const destination = { scope, id, name: target.dataset.boardDropName };
+          const destination = { scope, id, ...(boardId ? { boardId } : {}), name: target.dataset.boardDropName };
           if (transferDrag.kind === "frame") {
             void useBlueprintStore
               .getState()
@@ -346,7 +421,7 @@ export function DynamicIslandHost() {
     };
   }, [scheduleCardToDate, transferDrag]);
 
-  const transferCurrentToBoard = (destination: { scope: "personal" | "team"; id: string; name: string }) => {
+  const transferCurrentToBoard = (destination: { scope: "personal" | "team"; id: string; boardId?: string; name: string }) => {
     const current = transferDrag;
     if (!current) return;
     if (current.kind === "frame") {
@@ -568,11 +643,12 @@ export function DynamicIslandHost() {
 
   const filteredTeams = useMemo(() => {
     const q = teamSearch.trim().toLowerCase();
-    if (!q) return teams;
-    return teams.filter((t) => t.name.toLowerCase().includes(q));
-  }, [teamSearch, teams]);
+    if (!q) return effectiveTeams;
+    return effectiveTeams.filter((t) => t.name.toLowerCase().includes(q));
+  }, [effectiveTeams, teamSearch]);
 
   const autoSyncIntervalMin = useScheduleStore((state) => state.autoSyncIntervalMin);
+  const autoSyncDailyTime = useScheduleStore((state) => state.autoSyncDailyTime);
   const selectedScheduleDateKey = useScheduleStore((state) => state.selectedDateKey);
 
   const handleSyncRecentSchedules = useCallback(async (options?: { silent?: boolean; forceFull?: boolean }) => {
@@ -751,7 +827,7 @@ export function DynamicIslandHost() {
       const wechatCount = targetSnippets.filter((s) => s.source === "wechat").length;
       appendProcessStep(
         "running",
-        `${isIncremental ? "增量" : "全量"}强清洗并送入大模型 (${modelId})`,
+        `${isIncremental ? "增量" : "全量"}强清洗并送入识别模型 (${modelId})`,
         `QQ ${qqCount} 条 + 微信 ${wechatCount} 条 = 共 ${targetSnippets.length} 条${isIncremental ? `（自上次游标筛选，原全量 ${rawSnippets.length} 条）` : ""}`,
       );
       setPipelineProgress({
@@ -771,13 +847,18 @@ export function DynamicIslandHost() {
           title: ev.title,
           summary: ev.summary,
           kind: ev.kind,
+          category: ev.category,
+          involvement: ev.involvement,
+          assignee: ev.assignee,
           status: ev.status,
           originLabel: ev.originLabel,
         }));
+      const userProfile = useUserProfileStore.getState().profile;
       const logs = await extractSchedulesWithLlm(targetSnippets, {
         baseUrl: llmState.gateway.baseUrl,
         apiKey: llmState.gateway.key,
         model: modelId,
+        userProfile,
         existingSchedules,
         onTrace: (ev) => {
           if (ev.stage === "prompt_ready") {
@@ -845,15 +926,30 @@ export function DynamicIslandHost() {
     }
   }, [appendProcessStep, setLastSyncedLabel, setLlmTrace, setPipelineProgress, setSyncingLogs, startProcessSession]);
 
-  // 后台定时静默增量同步（用户可在日程面板开启 15 / 30 / 60 分钟）
+  // 后台定时静默增量同步（支持每 15 / 30 / 60 分钟，或每天指定时刻）
+  const lastDailySyncDateRef = useRef<string>("");
   useEffect(() => {
-    if (autoSyncIntervalMin <= 0 || !isInfohubAvailable()) return;
+    if (autoSyncIntervalMin === 0 || !isInfohubAvailable()) return;
+    if (autoSyncIntervalMin === -1) {
+      const target = /^\d{1,2}:\d{2}$/.test(autoSyncDailyTime) ? autoSyncDailyTime.padStart(5, "0") : "09:00";
+      const checkDaily = () => {
+        const nowDate = new Date();
+        const today = toLocalDateKey(nowDate.getTime());
+        const clock = formatClock(nowDate.getTime());
+        if (clock === target && lastDailySyncDateRef.current !== today) {
+          lastDailySyncDateRef.current = today;
+          void handleSyncRecentSchedules({ silent: true });
+        }
+      };
+      const timer = window.setInterval(checkDaily, 30_000);
+      return () => window.clearInterval(timer);
+    }
     const ms = autoSyncIntervalMin * 60_000;
     const timer = window.setInterval(() => {
       void handleSyncRecentSchedules({ silent: true });
     }, ms);
     return () => window.clearInterval(timer);
-  }, [autoSyncIntervalMin, handleSyncRecentSchedules]);
+  }, [autoSyncIntervalMin, autoSyncDailyTime, handleSyncRecentSchedules]);
 
   const handleImportTimetable = useCallback(async (raw: string) => {
     if (!isInfohubAvailable()) {
@@ -912,17 +1008,102 @@ export function DynamicIslandHost() {
     }
   }, []);
 
+  useEffect(() => {
+    const onScheduleDropped = () => closeMenuSmooth();
+    window.addEventListener("heming:schedule-card-dropped", onScheduleDropped);
+    return () => window.removeEventListener("heming:schedule-card-dropped", onScheduleDropped);
+  }, [closeMenuSmooth]);
+
   const createPersonalBoard = () => {
     const trimmed = newBoardName.trim();
     if (!trimmed) return;
-    useBlueprintStore.getState().createPersonalBoard(trimmed);
+    void useBlueprintStore.getState().createPersonalBoard(trimmed);
     setNewBoardName("");
     closeMenuSmooth();
+  };
+
+  const createTeamSubBoard = async () => {
+    const trimmed = newTeamBoardName.trim();
+    if (!trimmed) return;
+    setNewTeamBoardName("");
+    await useBlueprintStore.getState().createTeamBoard?.(trimmed);
+  };
+
+  const activeTeamMeta = useMemo(
+    () => (activeBoardScope === "team" ? effectiveTeams.find((t) => t.id === teamId) ?? null : null),
+    [activeBoardScope, effectiveTeams, teamId],
+  );
+  const activeTeamBoard = useMemo(
+    () => (activeBoardScope === "team" ? teamBoards.find((b) => b.id === activeBoardId) ?? null : null),
+    [activeBoardId, activeBoardScope, teamBoards],
+  );
+  const canInviteToActiveTeam = Boolean(
+    activeBoardScope === "team" &&
+      !localOnly &&
+      currentUserId &&
+      activeTeamMeta?.ownerId === currentUserId,
+  );
+  const sortedFriendsForIsland = useMemo(
+    () =>
+      [...socialFriends].sort(
+        (a, b) =>
+          Number(Boolean(b.online)) - Number(Boolean(a.online)) ||
+          (a.displayName || a.username).localeCompare(b.displayName || b.username, "zh-Hans-CN"),
+      ),
+    [socialFriends],
+  );
+
+  const inviteFriendFromIsland = async (friend: FriendDTO) => {
+    if (!teamId || activeBoardScope !== "team") return;
+    setIslandBusyId(friend.userId);
+    try {
+      await friendsApi.inviteToTeam(teamId, friend.userId);
+      useBlueprintStore.getState().pushNotice(`已邀请 ${friend.displayName} 加入「${teamName}」`, "quiet");
+      await Promise.all([
+        useSocialStore.getState().refreshAll(),
+        useBlueprintStore.getState().refreshMembers?.(),
+      ]);
+    } catch (err) {
+      useBlueprintStore.getState().pushNotice(err instanceof Error ? err.message : "邀请入队失败", "quiet");
+    } finally {
+      setIslandBusyId(null);
+    }
+  };
+
+  const reviewRequestFromIsland = async (req: FriendRequestDTO, decision: "accept" | "reject") => {
+    setIslandBusyId(req.id);
+    try {
+      await friendsApi.review(req.id, decision);
+      useBlueprintStore.getState().pushNotice(
+        decision === "accept" ? `已同意 ${req.fromDisplayName} 的好友申请` : `已拒绝 ${req.fromDisplayName} 的申请`,
+        "quiet",
+      );
+      await useSocialStore.getState().refreshFriendsAndRequests();
+      window.dispatchEvent(new CustomEvent("heming:social-updated"));
+    } catch {
+      useBlueprintStore.getState().pushNotice("处理好友申请失败，稍后再试", "quiet");
+    } finally {
+      setIslandBusyId(null);
+    }
+  };
+
+  const jumpToMemberBoard = async (memberUserId: string, targetBoardId?: string) => {
+    const bp = useBlueprintStore.getState();
+    if (targetBoardId && targetBoardId !== activeBoardId) {
+      await bp.switchTeamBoard?.(targetBoardId);
+    }
+    bp.setFollowedUser(followedUserId === memberUserId ? null : memberUserId);
   };
 
   if (!preferences.enabledInApp) return null;
 
   const primary = snapshot.primary;
+  const pillDisplayName =
+    presence.kind === "team"
+      ? activeTeamBoard && !activeTeamBoard.isDefault
+        ? `${presence.spaceName} / ${activeTeamBoard.name}`
+        : presence.spaceName
+      : presence.spaceName;
 
   return (
     <div
@@ -939,14 +1120,14 @@ export function DynamicIslandHost() {
       <div ref={clusterRef} className="island-cluster">
         {primary === null ? (
           <div className="island-tri-group" data-testid="island-tri">
-            {/* 左岛：工作空间（个人看板 + 多团队切换） */}
+            {/* 左岛：团队协作与多看板中枢 */}
             <button
               type="button"
               className={`island island-tri-pill island-tri-pill--board${hoverHint ? " is-hover-hint" : ""}`}
               data-testid="island-dormant"
-              style={{ width: `${Math.min(300, Math.max(196, presence.spaceName.length * 14 + 124))}px` }}
+              style={{ width: `${Math.min(340, Math.max(204, pillDisplayName.length * 13 + 128))}px` }}
               aria-expanded={menuMode === "boards" && !menuClosing}
-              aria-label={`${presence.kind === "team" ? "团队空间" : "个人看板"} ${presence.spaceName}，${presence.cardCount} 张卡，点击切换空间或团队`}
+              aria-label={`${presence.kind === "team" ? "团队空间" : "个人看板"} ${pillDisplayName}，${presence.cardCount} 张卡，点击打开团队与看板面板`}
               onClick={() => toggleMenu("boards")}
             >
               {presence.kind === "team" ? (
@@ -955,11 +1136,21 @@ export function DynamicIslandHost() {
                 <BoardIcon />
               )}
               <span className="island-tri-board-name">
-                {presence.kind === "team" ? `团队 · ${presence.spaceName}` : `个人 · ${presence.spaceName}`}
+                {presence.kind === "team" ? `团队 · ${pillDisplayName}` : `个人 · ${pillDisplayName}`}
               </span>
               <span className="island-pill-badge">
                 {presence.kind === "team" ? `${presence.onlineCount} 在线` : `${presence.cardCount} 卡`}
               </span>
+              {presence.kind === "team" && todayTeamFreeCount > 0 ? (
+                <span className="island-pill-badge island-pill-badge--ok" title="今日团队全员共同空闲时段">
+                  空闲 {todayTeamFreeCount}
+                </span>
+              ) : null}
+              {socialIncoming.length > 0 ? (
+                <span className="island-pill-badge island-pill-badge--accent" title="待处理好友申请">
+                  +{socialIncoming.length}
+                </span>
+              ) : null}
             </button>
 
             {/* 中岛（C 位）：实时日程与极简时间轴 */}
@@ -1002,27 +1193,17 @@ export function DynamicIslandHost() {
               ) : null}
             </button>
 
-            {/* 右岛：协作、模型与系统控制 */}
+            {/* 右岛：独立快捷联动（知识库、模型、开放平台与系统设置） */}
             <button
               type="button"
               className={`island island-tri-pill island-tri-pill--control${hoverHint ? " is-hover-hint" : ""}`}
               data-testid="island-seg-integrations"
               aria-expanded={menuMode === "integrations" && !menuClosing}
-              aria-label="团队协作、模型与系统设置"
+              aria-label="快捷联动与系统设置"
               onClick={() => toggleMenu("integrations")}
             >
-              {presence.kind === "team" ? (
-                <>
-                  <span className="island-dot island-dot--ok" aria-hidden="true" />
-                  <span>协作</span>
-                  <span className="island-pill-badge">{presence.onlineCount} 在线</span>
-                </>
-              ) : (
-                <>
-                  <GridSparkIcon />
-                  <span>设置</span>
-                </>
-              )}
+              <GridSparkIcon />
+              <span>快捷联动</span>
             </button>
           </div>
         ) : expanded ? (
@@ -1090,6 +1271,34 @@ export function DynamicIslandHost() {
                 </button>
               ));
             })() : null}
+            {activeBoardScope === "team" && !localOnly && teamBoards.length > 0
+              ? teamBoards.map((board) => {
+                  const disabled = activeBoardId === board.id;
+                  return (
+                    <button
+                      key={`tb-${board.id}`}
+                      type="button"
+                      className="island-drop-slot"
+                      data-board-drop-id={teamId}
+                      data-board-drop-subboard-id={board.id}
+                      data-board-drop-scope="team"
+                      data-board-drop-name={`${teamName} · ${board.name}`}
+                      disabled={disabled}
+                      onClick={() =>
+                        transferCurrentToBoard({
+                          scope: "team",
+                          id: teamId,
+                          boardId: board.id,
+                          name: `${teamName} · ${board.name}`,
+                        })
+                      }
+                    >
+                      <span>{board.name}</span>
+                      <small>{disabled ? "当前子看板" : `${teamName}`}</small>
+                    </button>
+                  );
+                })
+              : null}
             {personalBoards.map((board) => {
               const disabled = activeBoardScope === "personal" && activeBoardId === board.id;
               return (
@@ -1108,24 +1317,26 @@ export function DynamicIslandHost() {
                 </button>
               );
             })}
-            {teams.map((team) => {
-              const disabled = activeBoardScope === "team" && activeBoardId === team.id;
-              return (
-                <button
-                  key={team.id}
-                  type="button"
-                  className="island-drop-slot"
-                  data-board-drop-id={team.id}
-                  data-board-drop-scope="team"
-                  data-board-drop-name={team.name}
-                  disabled={disabled}
-                  onClick={() => transferCurrentToBoard({ scope: "team", id: team.id, name: team.name })}
-                >
-                  <span>{team.name}</span>
-                  <small>{disabled ? "当前" : "团队"}</small>
-                </button>
-              );
-            })}
+            {effectiveTeams
+              .filter((team) => !(activeBoardScope === "team" && !localOnly && teamBoards.length > 0 && team.id === teamId))
+              .map((team) => {
+                const disabled = activeBoardScope === "team" && teamId === team.id;
+                return (
+                  <button
+                    key={team.id}
+                    type="button"
+                    className="island-drop-slot"
+                    data-board-drop-id={team.id}
+                    data-board-drop-scope="team"
+                    data-board-drop-name={team.name}
+                    disabled={disabled}
+                    onClick={() => transferCurrentToBoard({ scope: "team", id: team.id, name: team.name })}
+                  >
+                    <span>{team.name}</span>
+                    <small>{disabled ? "当前" : "团队"}</small>
+                  </button>
+                );
+              })}
           </div>
         </div>
       ) : null}
@@ -1137,6 +1348,37 @@ export function DynamicIslandHost() {
             <small>文件保存在云端，原资料袋会保留</small>
           </div>
           <div className="island-drop-grid">
+            {activeBoardScope === "team" && !localOnly && teamBoards.length > 0
+              ? teamBoards.map((board) => {
+                  const disabled = activeBoardId === board.id;
+                  return (
+                    <button
+                      key={`file-tb-${board.id}`}
+                      type="button"
+                      className="island-drop-slot"
+                      disabled={disabled}
+                      onDragOver={(event) => {
+                        event.preventDefault();
+                        if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+                      }}
+                      onDrop={(event) => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        void useBlueprintStore.getState().createFileCardOnBoard(fileTransferDrag, {
+                          scope: "team",
+                          id: teamId,
+                          boardId: board.id,
+                          name: `${teamName} · ${board.name}`,
+                        });
+                        setFileTransferDrag(null);
+                      }}
+                    >
+                      <span>{board.name}</span>
+                      <small>{disabled ? "当前子看板" : `${teamName}`}</small>
+                    </button>
+                  );
+                })
+              : null}
             {personalBoards.map((board) => {
               const disabled = activeBoardScope === "personal" && activeBoardId === board.id;
               return (
@@ -1161,35 +1403,37 @@ export function DynamicIslandHost() {
                 </button>
               );
             })}
-            {teams.map((team) => {
-              const disabled = activeBoardScope === "team" && activeBoardId === team.id;
-              return (
-                <button
-                  key={`file-${team.id}`}
-                  type="button"
-                  className="island-drop-slot"
-                  disabled={disabled}
-                  onDragOver={(event) => {
-                    event.preventDefault();
-                    if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
-                  }}
-                  onDrop={(event) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    void useBlueprintStore.getState().createFileCardOnBoard(fileTransferDrag, { scope: "team", id: team.id, name: team.name });
-                    setFileTransferDrag(null);
-                  }}
-                >
-                  <span>{team.name}</span>
-                  <small>{disabled ? "当前" : "团队"}</small>
-                </button>
-              );
-            })}
+            {effectiveTeams
+              .filter((team) => !(activeBoardScope === "team" && !localOnly && teamBoards.length > 0 && team.id === teamId))
+              .map((team) => {
+                const disabled = activeBoardScope === "team" && teamId === team.id;
+                return (
+                  <button
+                    key={`file-${team.id}`}
+                    type="button"
+                    className="island-drop-slot"
+                    disabled={disabled}
+                    onDragOver={(event) => {
+                      event.preventDefault();
+                      if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+                    }}
+                    onDrop={(event) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      void useBlueprintStore.getState().createFileCardOnBoard(fileTransferDrag, { scope: "team", id: team.id, name: team.name });
+                      setFileTransferDrag(null);
+                    }}
+                  >
+                    <span>{team.name}</span>
+                    <small>{disabled ? "当前" : "团队"}</small>
+                  </button>
+                );
+              })}
           </div>
         </div>
       ) : null}
 
-      {/* 中岛面板：方案 2 · 极简时间轴日程 */}
+      {/* 中岛面板：日程时间轴 */}
       {!expanded && !transferDrag && menuMode === "schedule" ? (
         <div
           className={`island-panel island-panel--rich island-panel--timeline${menuClosing ? " is-closing" : ""}`}
@@ -1208,216 +1452,58 @@ export function DynamicIslandHost() {
             processStepsCount={processStepsCount}
             onSyncRecent={handleSyncRecentSchedules}
             onImportTimetable={handleImportTimetable}
+            onOpenTimetableModal={() => {
+              closeMenuSmooth();
+              setTimetableModalOpen(true);
+            }}
             onOpenProcessModal={() => setProcessModalOpen(true)}
             onSendToBoard={handleSendScheduleToBoard}
           />
         </div>
       ) : null}
 
-      {/* 左岛面板：工作空间（个人看板 + 多团队快速切换 + 流程图排程联动） */}
+      {/* 左岛面板：团队协作中枢（工作空间 + 团队内多看板 + 成员聚光/印章/所在板 + 好友系统联动） */}
       {!expanded && !transferDrag && menuMode === "boards" ? (
         <div
-          className={`island-panel island-panel--rich${menuClosing ? " is-closing" : ""}`}
+          className={`island-panel island-panel--rich island-panel--team${menuClosing ? " is-closing" : ""}`}
           data-testid="island-board-panel"
           role="dialog"
-          aria-label="切换工作空间与看板"
+          aria-label="切换工作空间与团队协作"
         >
           <div className="island-panel-hero">
-            <div>
-              <div className="island-panel-eyebrow">{activeBoardScope === "personal" ? "个人工作空间" : "团队协作空间"}</div>
-              <div className="island-panel-heading">{presence.spaceName}</div>
-            </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-              <span className="island-hero-stat">{nodes.length} 卡 · {wires.length} 线</span>
-              <button
-                type="button"
-                className="island-link-btn"
-                title="按当前画桌卡片前置依赖连线自动排程"
-                onClick={async () => {
-                  startProcessSession("流程图联动排程", true);
-                  setPipelineProgress({ stage: "拓扑依赖与环路检测…", percent: 35, active: true, tone: "normal" });
-                  appendProcessStep("running", "读取画桌卡片与 flow 前置依赖连线");
-                  setPipelineProgress({ stage: "计算时间块…", percent: 75, active: true, tone: "normal" });
-                  const res = await useBlueprintStore.getState().runLocalFlowSchedule();
-                  appendProcessStep(
-                    res.ok ? "ok" : "error",
-                    res.ok ? `流程图排程完成（更新 ${res.scheduledCount} 张卡）` : "排程存在环路或冲突",
-                  );
-                  setPipelineProgress({
-                    stage: res.ok ? `流程图排程完成（更新 ${res.scheduledCount} 张卡）` : "排程存在环路或冲突",
-                    percent: 100,
-                    active: false,
-                    tone: res.ok ? "normal" : "error",
-                  });
-                }}
-              >
-                流程图排程
-              </button>
-            </div>
-          </div>
-
-          <div className="island-panel-section">
-            <div className="island-panel-title">
-              <span>个人看板</span>
-              <button
-                type="button"
-                className="island-link-btn"
-                onClick={() => toggleMenu("schedule")}
-              >
-                打开时间轴日程 →
-              </button>
-            </div>
-            <div className="island-board-list">
-              {personalBoards.map((board) => {
-                const active = activeBoardScope === "personal" && activeBoardId === board.id;
-                const locked = Boolean(board.isDefault || board.isSystemBuiltIn);
-                return (
-                  <div key={board.id} className={`island-board-row${active ? " is-active" : ""}`}>
-                    <button
-                      type="button"
-                      className={`island-board-item${active ? " is-active" : ""}`}
-                      onClick={() => {
-                        void useBlueprintStore.getState().switchPersonalBoard(board.id);
-                        closeMenuSmooth();
-                      }}
-                    >
-                      <span>{board.name}</span>
-                      {board.isSystemBuiltIn ? <small>内置</small> : active ? <small>当前</small> : null}
-                    </button>
-                    {!locked ? (
-                      <button
-                        type="button"
-                        className="island-board-del"
-                        aria-label={`删除个人看板 ${board.name}`}
-                        title="删除看板"
-                        onClick={() => void useBlueprintStore.getState().deletePersonalBoard(board.id)}
-                      >
-                        ×
-                      </button>
-                    ) : null}
-                  </div>
-                );
-              })}
-            </div>
-            <div className="island-new-board">
-              <input
-                type="text"
-                value={newBoardName}
-                placeholder="新建个人看板名称…"
-                onChange={(event) => setNewBoardName(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") {
-                    event.preventDefault();
-                    createPersonalBoard();
-                  }
-                }}
-              />
-              <button type="button" onClick={createPersonalBoard}>
-                创建
-              </button>
-            </div>
-          </div>
-
-          <div className="island-panel-section">
-            <div className="island-panel-title">
-              <span>我的团队（{teams.length}）</span>
-              <button
-                type="button"
-                className="island-link-btn"
-                data-island-entry="团队与好友"
-                onClick={() => {
-                  closeMenuSmooth();
-                  useBlueprintStore.getState().openModal("team");
-                }}
-              >
-                管理团队与好友
-              </button>
-            </div>
-            {teams.length > 3 ? (
-              <div className="island-team-search">
-                <input
-                  type="text"
-                  value={teamSearch}
-                  placeholder="搜索团队名称快速切换…"
-                  onChange={(event) => setTeamSearch(event.target.value)}
-                />
-              </div>
-            ) : null}
-            {teams.length === 0 ? (
-              <div className="island-empty-box">
-                <p className="island-panel-empty">还没有加入团队，创建一个团队即可邀请协作者同桌画图。</p>
-                <button
-                  type="button"
-                  className="island-empty-cta"
-                  onClick={() => {
-                    closeMenuSmooth();
-                    useBlueprintStore.getState().openModal("team");
-                  }}
-                >
-                  创建或加入团队
-                </button>
-              </div>
-            ) : (
-              <div className="island-board-list island-board-list--scroll">
-                {filteredTeams.map((team) => {
-                  const active = activeBoardScope === "team" && activeBoardId === team.id;
-                  const palette = ["var(--v2-sage, #5a8f69)", "var(--v2-slate, #5b7896)", "var(--v2-amber, #c68a32)", "var(--v2-cinnabar, #b83a2d)"];
-                  let hash = 0;
-                  for (let i = 0; i < team.id.length; i += 1) hash = (hash * 31 + team.id.charCodeAt(i)) >>> 0;
-                  const dotColor = palette[hash % palette.length];
-                  return (
-                    <button
-                      key={team.id}
-                      type="button"
-                      className={`island-board-item${active ? " is-active" : ""}`}
-                      onClick={() => {
-                        void useBlueprintStore.getState().switchTeam(team.id);
-                        closeMenuSmooth();
-                      }}
-                    >
-                      <span style={{ display: "inline-flex", alignItems: "center", gap: 7, minWidth: 0 }}>
-                        <span
-                          aria-hidden="true"
-                          style={{
-                            width: 7,
-                            height: 7,
-                            borderRadius: "50%",
-                            flex: "none",
-                            background: dotColor,
-                            boxShadow: `0 0 0 2px color-mix(in srgb, ${dotColor} 24%, transparent)`,
-                          }}
-                        />
-                        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{team.name}</span>
-                      </span>
-                      <small>{active ? "当前团队" : "切换"}</small>
-                    </button>
-                  );
-                })}
-                {filteredTeams.length === 0 ? (
-                  <p className="island-panel-empty">没有匹配「{teamSearch}」的团队</p>
-                ) : null}
-              </div>
-            )}
-          </div>
-        </div>
-      ) : null}
-
-      {/* 右岛面板：当前团队协作（聚光/印章）+ 模型与工作流集成 */}
-      {!expanded && !transferDrag && menuMode === "integrations" ? (
-        <div
-          className={`island-panel island-panel--rich${menuClosing ? " is-closing" : ""}`}
-          role="dialog"
-          aria-label="集成与功能"
-        >
-          <div className="island-panel-hero">
-            <div>
+            <div style={{ minWidth: 0, flex: 1 }}>
               <div className="island-panel-eyebrow">
-                {presence.kind === "team" ? `团队协作 · ${teamName}` : "工作流集成与控制"}
+                {activeBoardScope === "team"
+                  ? `团队协作空间 · ${teamBoards.length || 1} 块看板`
+                  : `个人工作空间 · ${personalBoards.length} 块看板`}
               </div>
               <div className="island-panel-heading">
-                {presence.kind === "team"
-                  ? `${presence.onlineCount}/${presence.memberCount} 成员在线`
-                  : "知识、模型与外部连接"}
+                {activeBoardScope === "team" ? teamName : presence.spaceName}
+                {activeBoardScope === "team" && activeTeamBoard && !activeTeamBoard.isDefault
+                  ? ` / ${activeTeamBoard.name}`
+                  : ""}
+              </div>
+              {activeBoardScope === "team" && activeTeamMeta?.goal?.trim() ? (
+                <div className="island-panel-sub" title={activeTeamMeta.goal.trim()}>
+                  目标：{activeTeamMeta.goal.trim()}
+                </div>
+              ) : null}
+              <div className="island-panel-metrics">
+                {activeBoardScope === "team" ? (
+                  <span className="island-metric-pill island-metric-pill--ok">
+                    <i className="island-dot island-dot--ok" aria-hidden="true" />
+                    在线 {presence.onlineCount}/{presence.memberCount}
+                  </span>
+                ) : (
+                  <span className="island-metric-pill">私密草稿</span>
+                )}
+                <span className="island-metric-pill tabular-nums">{nodes.length} 张卡</span>
+                <span className="island-metric-pill tabular-nums">{wires.length} 条线</span>
+                {activeBoardScope === "team" && presence.pendingSeals > 0 ? (
+                  <span className="island-metric-pill island-metric-pill--accent tabular-nums">
+                    {presence.pendingSeals} 待落印
+                  </span>
+                ) : null}
               </div>
             </div>
             <button
@@ -1430,54 +1516,475 @@ export function DynamicIslandHost() {
               }}
             >
               管理团队与好友
+              {socialIncoming.length > 0 ? ` (${socialIncoming.length})` : ""}
             </button>
           </div>
 
-          {presence.kind === "team" && members.length > 0 ? (
-            <div className="island-panel-section">
-              <div className="island-panel-title">
-                <span>当前团队成员（单击聚光 · 拖头像到卡片贴印章）</span>
+          <div className="island-team-grid">
+            {/* 左列：团队内多看板 + 个人看板 + 我的团队切换 */}
+            <div className="island-team-col">
+              {activeBoardScope === "team" && teamBoards.length > 0 ? (
+                <div className="island-panel-section">
+                  <div className="island-panel-title">
+                    <span>「{teamName}」团队看板（{teamBoards.length}）</span>
+                  </div>
+                  <div className="island-board-list">
+                    {teamBoards.map((board) => {
+                      const active = activeBoardId === board.id;
+                      const hereMembers = effectiveMembers.filter((m) => {
+                        if (!m.online) return false;
+                        const c = collaborators[m.userId];
+                        if (c?.boardId) return c.boardId === board.id;
+                        return board.isDefault;
+                      });
+                      return (
+                        <div key={board.id} className={`island-board-row${active ? " is-active" : ""}`}>
+                          <button
+                            type="button"
+                            className={`island-board-item${active ? " is-active" : ""}`}
+                            onClick={() => {
+                              void useBlueprintStore.getState().switchTeamBoard?.(board.id);
+                              closeMenuSmooth();
+                            }}
+                          >
+                            <span style={{ display: "inline-flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{board.name}</span>
+                              {board.isDefault ? <em className="island-mini-tag">默认</em> : null}
+                            </span>
+                            <span style={{ display: "inline-flex", alignItems: "center", gap: 6, flex: "none" }}>
+                              {hereMembers.length > 0 ? (
+                                <span className="island-mini-avatars" title={hereMembers.map((m) => m.displayName).join("、")}>
+                                  {hereMembers.slice(0, 3).map((m) => (
+                                    <i key={m.userId}>{m.displayName.slice(0, 1)}</i>
+                                  ))}
+                                </span>
+                              ) : null}
+                              <small>{active ? "当前" : `${board.cardCount} 卡`}</small>
+                            </span>
+                          </button>
+                          {!board.isDefault && !localOnly ? (
+                            <button
+                              type="button"
+                              className="island-board-del"
+                              aria-label={`删除团队看板 ${board.name}`}
+                              title="删除团队子看板"
+                              onClick={() => void useBlueprintStore.getState().deleteTeamBoard?.(board.id)}
+                            >
+                              ×
+                            </button>
+                          ) : null}
+                        </div>
+                      );
+                    })}
+                  </div>
+                  {!localOnly ? (
+                    <div className="island-new-board">
+                      <input
+                        type="text"
+                        value={newTeamBoardName}
+                        placeholder="在当前团队下新建子看板…"
+                        onChange={(event) => setNewTeamBoardName(event.target.value)}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter") {
+                            event.preventDefault();
+                            void createTeamSubBoard();
+                          }
+                        }}
+                      />
+                      <button type="button" onClick={() => void createTeamSubBoard()}>
+                        新建
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+
+              <div className="island-panel-section">
+                <div className="island-panel-title">
+                  <span>个人看板（{personalBoards.length}）</span>
+                  {activeBoardScope === "personal" ? (
+                    <span className="island-panel-title-hint">当前所在</span>
+                  ) : null}
+                </div>
+                <div className="island-board-list">
+                  {personalBoards.map((board) => {
+                    const active = activeBoardScope === "personal" && activeBoardId === board.id;
+                    const locked = Boolean(board.isDefault || board.isSystemBuiltIn);
+                    return (
+                      <div key={board.id} className={`island-board-row${active ? " is-active" : ""}`}>
+                        <button
+                          type="button"
+                          className={`island-board-item${active ? " is-active" : ""}`}
+                          onClick={() => {
+                            void useBlueprintStore.getState().switchPersonalBoard(board.id);
+                            closeMenuSmooth();
+                          }}
+                        >
+                          <span className="island-board-item-name">{board.name}</span>
+                          <span className="island-board-item-right">
+                            {active ? <em className="island-mini-tag">当前</em> : null}
+                            {board.isSystemBuiltIn ? <small>内置</small> : active ? <small>{nodes.length} 卡</small> : null}
+                          </span>
+                        </button>
+                        {!locked ? (
+                          <button
+                            type="button"
+                            className="island-board-del"
+                            aria-label={`删除个人看板 ${board.name}`}
+                            title="删除看板"
+                            onClick={() => void useBlueprintStore.getState().deletePersonalBoard(board.id)}
+                          >
+                            ×
+                          </button>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="island-new-board">
+                  <input
+                    type="text"
+                    value={newBoardName}
+                    placeholder="新建个人看板名称…"
+                    onChange={(event) => setNewBoardName(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        createPersonalBoard();
+                      }
+                    }}
+                  />
+                  <button type="button" onClick={createPersonalBoard}>
+                    创建
+                  </button>
+                </div>
               </div>
-              <div className="island-member-grid">
-                {members.map((member) => {
-                  const lit = spotlightUserId === member.userId;
-                  const activeCount = nodes.filter((n) => n.ownerId === member.userId && n.status !== "accepted").length;
-                  return (
+
+              <div className="island-panel-section">
+                <div className="island-panel-title">
+                  <span>我的团队（{effectiveTeams.length}）</span>
+                </div>
+                {effectiveTeams.length > 3 ? (
+                  <div className="island-team-search">
+                    <input
+                      type="text"
+                      value={teamSearch}
+                      placeholder="搜索团队名称快速切换…"
+                      onChange={(event) => setTeamSearch(event.target.value)}
+                    />
+                  </div>
+                ) : null}
+                {effectiveTeams.length === 0 ? (
+                  <div className="island-empty-box">
+                    <p className="island-panel-empty">还没有加入团队，创建一个团队即可邀请协作者同桌画图。</p>
                     <button
-                      key={member.userId}
                       type="button"
-                      className={`island-member-card${lit ? " is-lit" : ""}`}
-                      draggable
-                      onDragStart={(event) =>
-                        startStampDrag(event, {
-                          id: member.userId,
-                          name: member.displayName,
-                          kind: "human",
-                          avatarText: member.displayName.trim().slice(0, 1) || "人",
-                        })
-                      }
-                      onClick={() =>
-                        useBlueprintStore.getState().setSpotlight(lit ? null : member.userId)
-                      }
+                      className="island-empty-cta"
+                      onClick={() => {
+                        closeMenuSmooth();
+                        useBlueprintStore.getState().openModal("team");
+                      }}
                     >
-                      <span className="island-member-avatar" data-online={member.online ? "true" : "false"}>
-                        {member.displayName.trim().slice(0, 1) || "人"}
-                      </span>
-                      <span className="island-member-info">
-                        <strong>{member.displayName}</strong>
-                        <small>{member.online ? "在线" : "离线"} · {activeCount} 张进行中</small>
-                      </span>
+                      创建或加入团队
                     </button>
-                  );
-                })}
+                  </div>
+                ) : (
+                  <div className="island-board-list island-board-list--scroll">
+                    {filteredTeams.map((team) => {
+                      const active = activeBoardScope === "team" && teamId === team.id;
+                      const snap = socialSnapshots[team.id];
+                      const onlineTeamCount = snap ? snap.members.filter((m) => m.online).length : null;
+                      const totalTeamCount = snap ? snap.members.length : null;
+                      const palette = ["var(--v2-sage, #5a8f69)", "var(--v2-slate, #5b7896)", "var(--v2-amber, #c68a32)", "var(--v2-cinnabar, #b83a2d)"];
+                      let hash = 0;
+                      for (let i = 0; i < team.id.length; i += 1) hash = (hash * 31 + team.id.charCodeAt(i)) >>> 0;
+                      const dotColor = palette[hash % palette.length];
+                      return (
+                        <button
+                          key={team.id}
+                          type="button"
+                          className={`island-board-item${active ? " is-active" : ""}`}
+                          onClick={() => {
+                            void useBlueprintStore.getState().switchTeam(team.id);
+                            closeMenuSmooth();
+                          }}
+                        >
+                          <span style={{ display: "inline-flex", alignItems: "center", gap: 7, minWidth: 0 }}>
+                            <span
+                              aria-hidden="true"
+                              style={{
+                                width: 7,
+                                height: 7,
+                                borderRadius: "50%",
+                                flex: "none",
+                                background: dotColor,
+                                boxShadow: `0 0 0 2px color-mix(in srgb, ${dotColor} 24%, transparent)`,
+                              }}
+                            />
+                            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{team.name}</span>
+                          </span>
+                          <small>
+                            {onlineTeamCount !== null && totalTeamCount !== null
+                              ? `${onlineTeamCount}/${totalTeamCount} 在线`
+                              : active
+                                ? "当前团队"
+                                : "切换"}
+                          </small>
+                        </button>
+                      );
+                    })}
+                    {filteredTeams.length === 0 ? (
+                      <p className="island-panel-empty">没有匹配「{teamSearch}」的团队</p>
+                    ) : null}
+                  </div>
+                )}
               </div>
+            </div>
+
+            {/* 右列：当前团队成员协作 + 在线好友系统联动 + 待处理好友申请 */}
+            <div className="island-team-col island-team-col--collab">
+              {presence.kind === "team" ? (
+                <div className="island-panel-section">
+                  <div className="island-panel-title">
+                    <span>团队成员（{presence.onlineCount}/{effectiveMembers.length} 在线）</span>
+                    <span className="island-panel-title-hint">点按聚光 · 拖头像贴印章</span>
+                  </div>
+                  {effectiveMembers.length === 0 ? (
+                    <div className="island-empty-box">
+                      <p className="island-panel-empty">当前团队暂无其他成员记录，可从下方好友列表直接邀入。</p>
+                    </div>
+                  ) : (
+                    <div className="island-member-grid">
+                      {effectiveMembers.map((member) => {
+                        const lit = spotlightUserId === member.userId;
+                        const isSelf = member.userId === currentUserId;
+                        const activeCount = nodes.filter((n) => n.ownerId === member.userId && n.status !== "accepted").length;
+                        const cursor = collaborators[member.userId];
+                        const memberBoard = cursor?.boardId
+                          ? teamBoards.find((b) => b.id === cursor.boardId)
+                          : undefined;
+                        const onOtherBoard = Boolean(
+                          member.online && memberBoard && memberBoard.id !== activeBoardId,
+                        );
+                        return (
+                          <div
+                            key={member.userId}
+                            className={`island-member-card${lit ? " is-lit" : ""}${member.online ? " is-online" : ""}`}
+                            draggable
+                            onDragStart={(event) =>
+                              startStampDrag(event, {
+                                id: member.userId,
+                                name: member.displayName,
+                                kind: "human",
+                                avatarText: member.displayName.trim().slice(0, 1) || "人",
+                              })
+                            }
+                          >
+                            <button
+                              type="button"
+                              className="island-member-hit"
+                              onClick={() =>
+                                useBlueprintStore.getState().setSpotlight(lit ? null : member.userId)
+                              }
+                            >
+                              <span className="island-member-avatar" data-online={member.online ? "true" : "false"}>
+                                {member.displayName.trim().slice(0, 1) || "人"}
+                              </span>
+                              <span className="island-member-info">
+                                <span className="island-member-name-row">
+                                  <strong>{member.displayName}</strong>
+                                  {member.role === "owner" ? <em className="island-role-pill">队长</em> : null}
+                                  {isSelf ? <em className="island-role-pill is-self">我</em> : null}
+                                  {lit ? <em className="island-role-pill is-lit">聚光中</em> : null}
+                                </span>
+                                <small>
+                                  {member.online ? "在线" : "离线"}
+                                  {memberBoard ? ` · 在「${memberBoard.name}」` : ""}
+                                  {` · 负责 ${activeCount} 卡`}
+                                </small>
+                              </span>
+                            </button>
+                            {member.online && !isSelf ? (
+                              <button
+                                type="button"
+                                className={`island-member-jump${followedUserId === member.userId ? " is-following" : ""}`}
+                                title={onOtherBoard ? `直达「${memberBoard!.name}」并跟随` : "跟随视角"}
+                                onClick={() => void jumpToMemberBoard(member.userId, memberBoard?.id)}
+                              >
+                                {onOtherBoard ? "直达" : followedUserId === member.userId ? "跟随中" : "跟随"}
+                              </button>
+                            ) : null}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="island-panel-section">
+                  <div className="island-panel-title">
+                    <span>团队协同状态</span>
+                    <span className="island-panel-title-hint">个人模式</span>
+                  </div>
+                  <div className="island-empty-box">
+                    <p className="island-panel-empty">
+                      {effectiveTeams.length > 0
+                        ? `当前在个人私密画桌。你已加入 ${effectiveTeams.length} 个团队，切换到团队看板即可查看在线成员与协同进度。`
+                        : "当前在个人私密画桌。创建或加入团队后，可与协作者同桌编辑、聚光定位与验收落印。"}
+                    </p>
+                    {effectiveTeams.length > 0 ? (
+                      <button
+                        type="button"
+                        className="island-empty-cta"
+                        onClick={() => {
+                          void useBlueprintStore.getState().switchTeam(effectiveTeams[0].id);
+                          closeMenuSmooth();
+                        }}
+                      >
+                        进入「{effectiveTeams[0].name}」协作 →
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="island-empty-cta"
+                        onClick={() => {
+                          closeMenuSmooth();
+                          useBlueprintStore.getState().openModal("team");
+                        }}
+                      >
+                        创建或加入团队
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              <div className="island-panel-section">
+                <div className="island-panel-title">
+                  <span>好友在线联动（{onlineFriendsList.length}/{socialFriends.length}）</span>
+                  {activeBoardScope === "team" && teamName ? (
+                    <span className="island-panel-title-hint">目标：「{teamName}」</span>
+                  ) : null}
+                </div>
+
+                {socialIncoming.length > 0 ? (
+                  <div className="island-friend-reqs">
+                    {socialIncoming.slice(0, 3).map((req) => (
+                      <div key={req.id} className="island-friend-req-row">
+                        <span className="island-friend-req-text">
+                          <strong>{req.fromDisplayName}</strong> 申请加你为好友
+                        </span>
+                        <span className="island-friend-req-ops">
+                          <button
+                            type="button"
+                            className="island-tl-accept-btn"
+                            disabled={islandBusyId === req.id}
+                            onClick={() => void reviewRequestFromIsland(req, "accept")}
+                          >
+                            同意
+                          </button>
+                          <button
+                            type="button"
+                            className="island-tl-mini-btn"
+                            disabled={islandBusyId === req.id}
+                            onClick={() => void reviewRequestFromIsland(req, "reject")}
+                          >
+                            拒绝
+                          </button>
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+
+                {sortedFriendsForIsland.length === 0 ? (
+                  <p className="island-panel-empty">
+                    暂无好友，点右上角「管理团队与好友」搜索并添加协作者。
+                  </p>
+                ) : (
+                  <div className="island-friend-list">
+                    {sortedFriendsForIsland.slice(0, 6).map((friend) => {
+                      const inCurrentTeam =
+                        activeBoardScope === "team" &&
+                        effectiveMembers.some((m) => m.userId === friend.userId);
+                      const friendLabel = friend.displayName || friend.username;
+                      return (
+                        <div key={friend.userId} className="island-friend-row">
+                          <span className="island-friend-main">
+                            <span
+                              className="island-friend-avatar"
+                              data-online={friend.online ? "true" : "false"}
+                              aria-hidden="true"
+                            >
+                              {friendLabel.trim().slice(0, 1) || "友"}
+                            </span>
+                            <span className="island-friend-text">
+                              <span className="island-friend-name">{friendLabel}</span>
+                              <small>{friend.online ? "在线" : "离线"}</small>
+                            </span>
+                          </span>
+                          {activeBoardScope === "team" ? (
+                            inCurrentTeam ? (
+                              <span className="island-friend-state is-joined">已在队中</span>
+                            ) : canInviteToActiveTeam ? (
+                              <button
+                                type="button"
+                                className="island-tl-mini-btn"
+                                disabled={islandBusyId === friend.userId}
+                                onClick={() => void inviteFriendFromIsland(friend)}
+                              >
+                                {islandBusyId === friend.userId ? "邀请中…" : `邀入「${teamName}」`}
+                              </button>
+                            ) : (
+                              <span className="island-friend-state">仅队长可邀</span>
+                            )
+                          ) : (
+                            <span className="island-friend-state">
+                              {friend.sharedTeamCount > 0 ? `同队 ${friend.sharedTeamCount} 个` : "好友"}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {availabilityTeams.length > 0 ? (
+            <div className="island-panel-section island-avail-integrated">
+              <div className="island-panel-title">
+                <span>团队空闲时间表（各团队独立实时计算）</span>
+                <span className="island-panel-title-hint">仅上传占用时段 · 不传日程内容</span>
+              </div>
+              <TeamAvailabilityPanel
+                teams={availabilityTeams}
+                activeTeamId={teamId}
+                activeBoardScope={activeBoardScope}
+                nowMs={now}
+                onAfterCreateCard={closeMenuSmooth}
+              />
             </div>
           ) : null}
+        </div>
+      ) : null}
+
+      {/* 右岛面板：独立快捷联动（知识库、模型、开放平台与系统设置） */}
+      {!expanded && !transferDrag && menuMode === "integrations" ? (
+        <div
+          className={`island-panel island-panel--rich island-panel--quick${menuClosing ? " is-closing" : ""}`}
+          role="dialog"
+          aria-label="快捷联动与系统设置"
+        >
+          <div className="island-panel-hero">
+            <div>
+              <div className="island-panel-eyebrow">快捷联动</div>
+              <div className="island-panel-heading">知识、模型与外部连接</div>
+            </div>
+          </div>
 
           <div className="island-panel-section">
-            <div className="island-panel-title">
-              <span>快捷联动与系统设置</span>
-            </div>
             <div className="island-int-grid">
               <button
                 type="button"
@@ -1489,7 +1996,7 @@ export function DynamicIslandHost() {
                 }}
               >
                 <strong>脉络知识库</strong>
-                <small>团队活记忆与工艺库</small>
+                <small>团队云端共享知识</small>
               </button>
               <button
                 type="button"
@@ -1501,7 +2008,7 @@ export function DynamicIslandHost() {
                 }}
               >
                 <strong>API 设置</strong>
-                <small>{activeModelId ? `当前：${activeModelId}` : "本地与云端模型配置"}</small>
+                <small>接口地址与密钥配置</small>
               </button>
               <button
                 type="button"
@@ -1549,6 +2056,13 @@ export function DynamicIslandHost() {
       <div role="status" aria-live="polite" className="sr-only" data-testid="island-live">
         {announcement}
       </div>
+
+      <TimetableImportModal
+        open={timetableModalOpen}
+        incomingPayload={pendingTimetablePayload}
+        onClearIncomingPayload={() => setPendingTimetablePayload(null)}
+        onClose={() => setTimetableModalOpen(false)}
+      />
     </div>
   );
 }

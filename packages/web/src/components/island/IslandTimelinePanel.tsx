@@ -5,14 +5,24 @@
  * - 支持一键「转看板」创建关联卡片，以及底部「AI 待确认收件箱」逐条采纳或忽略。
  */
 
-import { useEffect, useMemo, useState } from "react";
-import type { ScheduleKind } from "../../lib/blueprint/scheduleEngine.js";
+import { useEffect, useMemo, useState, type DragEvent as ReactDragEvent } from "react";
+import {
+  normalizeScheduleInvolvement,
+  resolveScheduleCategory,
+  type ScheduleCategory,
+  type ScheduleInvolvement,
+  type ScheduleKind,
+} from "../../lib/blueprint/scheduleEngine.js";
 import type { PipelineProgressState } from "../../store/pipelineProcess.js";
 import { useLlmStore } from "../../store/llm.js";
+import { useTeamAvailabilityStore } from "../../store/teamAvailability.js";
+import { hasUserAiProfile, useUserProfileStore } from "../../store/userProfile.js";
+import { computeTeachingWeek } from "../../lib/timetable/weeks.js";
 import {
   computeFreeGaps,
   formatClock,
   formatDateHeading,
+  SCHEDULE_CARD_DRAG_MIME,
   selectDayTimeline,
   shiftDateKey,
   toLocalDateKey,
@@ -71,8 +81,9 @@ export interface IslandTimelinePanelProps {
   processStepsCount: number;
   onSyncRecent: (options?: { silent?: boolean; forceFull?: boolean }) => Promise<void>;
   onImportTimetable: (rawText: string) => Promise<void>;
+  onOpenTimetableModal?: () => void;
   onOpenProcessModal: () => void;
-  onSendToBoard: (event: TimelineEvent) => Promise<void>;
+  onSendToBoard?: (event: TimelineEvent) => Promise<void>;
 }
 
 function formatDuration(min: number): string {
@@ -85,9 +96,16 @@ function formatDuration(min: number): string {
 
 function kindBadgeLabel(kind: ScheduleKind): string {
   if (kind === "course_anchor") return "课表";
-  if (kind === "fixed_event") return "会议";
+  if (kind === "fixed_event") return "日程";
   if (kind === "deadline") return "DDL";
   return "待办";
+}
+
+function involvementBadgeLabel(involvement: ScheduleInvolvement | undefined, assignee?: string): string {
+  const norm = normalizeScheduleInvolvement(involvement);
+  if (norm === "signup") return assignee ? `需报名·${assignee}` : "需报名";
+  if (norm === "delegate") return assignee ? `派给:${assignee}` : "指派他人";
+  return "本人";
 }
 
 export function IslandTimelinePanel({
@@ -101,18 +119,21 @@ export function IslandTimelinePanel({
   processStepsCount,
   onSyncRecent,
   onImportTimetable,
+  onOpenTimetableModal,
   onOpenProcessModal,
-  onSendToBoard,
 }: IslandTimelinePanelProps) {
   const events = useScheduleStore((s) => s.events);
   const selectedDateKey = useScheduleStore((s) => s.selectedDateKey);
+  const semesterConfig = useScheduleStore((s) => s.semesterConfig);
   const scopeFilter = useScheduleStore((s) => s.scopeFilter);
   const scheduleModelId = useScheduleStore((s) => s.scheduleModelId);
   const lastSyncCursorTs = useScheduleStore((s) => s.lastSyncCursorTs);
   const autoSyncIntervalMin = useScheduleStore((s) => s.autoSyncIntervalMin);
+  const autoSyncDailyTime = useScheduleStore((s) => s.autoSyncDailyTime);
   const setSelectedDateKey = useScheduleStore((s) => s.setSelectedDateKey);
   const setScheduleModelId = useScheduleStore((s) => s.setScheduleModelId);
   const setAutoSyncIntervalMin = useScheduleStore((s) => s.setAutoSyncIntervalMin);
+  const setAutoSyncDailyTime = useScheduleStore((s) => s.setAutoSyncDailyTime);
   const llmModels = useLlmStore((s) => s.models);
   const effectiveScheduleModelId =
     (scheduleModelId && llmModels.some((m) => m.id === scheduleModelId)
@@ -124,9 +145,12 @@ export function IslandTimelinePanel({
   const addManualEvent = useScheduleStore((s) => s.addManualEvent);
   const toggleDone = useScheduleStore((s) => s.toggleDone);
   const removeEvent = useScheduleStore((s) => s.removeEvent);
+  const busySyncStatus = useTeamAvailabilityStore((s) => s.syncStatus);
 
   const [addOpen, setAddOpen] = useState(false);
   const [timetableOpen, setTimetableOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [monthExpanded, setMonthExpanded] = useState(false);
   const [calMonth, setCalMonth] = useState<{ year: number; month0: number }>(() => {
@@ -134,10 +158,34 @@ export function IslandTimelinePanel({
     return { year: d.getFullYear(), month0: d.getMonth() };
   });
   const [timetableText, setTimetableText] = useState("");
+  const [draftCategory, setDraftCategory] = useState<ScheduleCategory>("schedule");
   const [draftTitle, setDraftTitle] = useState("");
   const [draftTime, setDraftTime] = useState("14:30");
   const [draftDuration, setDraftDuration] = useState(60);
   const [draftKind, setDraftKind] = useState<ScheduleKind>("fixed_event");
+
+  const startScheduleDrag = (event: ReactDragEvent<HTMLElement>, item: TimelineEvent) => {
+    if (!event.dataTransfer) return;
+    event.dataTransfer.setData(SCHEDULE_CARD_DRAG_MIME, JSON.stringify(item));
+    event.dataTransfer.setData("text/plain", item.title);
+    event.dataTransfer.effectAllowed = "copy";
+  };
+
+  const userProfile = useUserProfileStore((s) => s.profile);
+  const updateUserProfile = useUserProfileStore((s) => s.updateProfile);
+  const resetUserProfile = useUserProfileStore((s) => s.resetProfile);
+  const profileConfigured = hasUserAiProfile(userProfile);
+  const [profileName, setProfileName] = useState(userProfile.name);
+  const [profileIdentity, setProfileIdentity] = useState(userProfile.identity);
+  const [profileJobTitle, setProfileJobTitle] = useState(userProfile.jobTitle);
+  const [profilePrompt, setProfilePrompt] = useState(userProfile.customPrompt);
+
+  useEffect(() => {
+    setProfileName(userProfile.name);
+    setProfileIdentity(userProfile.identity);
+    setProfileJobTitle(userProfile.jobTitle);
+    setProfilePrompt(userProfile.customPrompt);
+  }, [userProfile]);
 
   const todayKey = useMemo(() => toLocalDateKey(nowMs), [nowMs]);
   const isToday = selectedDateKey === todayKey;
@@ -252,16 +300,31 @@ export function IslandTimelinePanel({
   const submitManual = () => {
     const trimmed = draftTitle.trim();
     if (!trimmed) return;
+    const isTodo = draftCategory === "todo";
+    const resolvedKind: ScheduleKind = isTodo ? "flexible_task" : "fixed_event";
     addManualEvent({
       title: trimmed,
       dateStr: selectedDateKey,
-      startTime: draftTime,
-      durationMin: draftDuration,
-      kind: draftKind,
+      startTime: isTodo ? "" : draftTime,
+      durationMin: isTodo ? 30 : draftDuration,
+      kind: resolvedKind,
+      category: draftCategory,
+      involvement: "self",
+      allDay: isTodo,
       scope: "personal",
     });
     setDraftTitle("");
     setAddOpen(false);
+  };
+
+  const saveInlineProfile = () => {
+    updateUserProfile({
+      name: profileName,
+      identity: profileIdentity,
+      jobTitle: profileJobTitle,
+      customPrompt: profilePrompt,
+    });
+    setProfileOpen(false);
   };
 
   const selectedDayEvents = useMemo(
@@ -300,7 +363,7 @@ export function IslandTimelinePanel({
               </button>
               <button
                 type="button"
-                className="island-link-btn"
+                className="island-tl-today-btn"
                 onClick={() => {
                   const d = parseDateKeyLocal(todayKey);
                   setCalMonth({ year: d.getFullYear(), month0: d.getMonth() });
@@ -350,7 +413,7 @@ export function IslandTimelinePanel({
               {!isToday ? (
                 <button
                   type="button"
-                  className="island-link-btn"
+                  className="island-tl-today-btn"
                   title="回到今天（T）"
                   onClick={() => {
                     setSelectedDateKey(todayKey);
@@ -360,11 +423,36 @@ export function IslandTimelinePanel({
                   回今天
                 </button>
               ) : null}
+              {semesterConfig ? (() => {
+                const tw = computeTeachingWeek(
+                  selectedDateKey,
+                  semesterConfig.semesterStartMonday,
+                  semesterConfig.totalWeeks,
+                );
+                return (
+                  <button
+                    type="button"
+                    className={`island-tl-week-badge${tw.inTerm ? " is-in-term" : ""}`}
+                    title={`开学第 1 周周一：${semesterConfig.semesterStartMonday}（点此调整首周或管理课表）`}
+                    onClick={() => onOpenTimetableModal?.()}
+                  >
+                    {tw.label} · {tw.parityLabel}
+                  </button>
+                );
+              })() : null}
             </>
           )}
         </div>
 
         <div className="island-tl-head-right">
+          {activeScope === "team" ? (
+            <span
+              className="island-pill-badge island-pill-badge--ok"
+              title="仅上传本人忙碌时段（不含标题内容），供左岛团队空闲时间实时计算"
+            >
+              {busySyncStatus === "syncing" ? "同步时段中…" : "已脱敏同步团队"}
+            </span>
+          ) : null}
           <button
             type="button"
             className={`island-tl-expand-btn${monthExpanded ? " is-active" : ""}`}
@@ -381,9 +469,6 @@ export function IslandTimelinePanel({
           >
             {monthExpanded ? "收起 ⤡" : "整月 ⤢"}
           </button>
-          <div className="island-tl-scope" aria-label="日程范围">
-            <span className="island-tl-scope-btn is-active">个人日程</span>
-          </div>
         </div>
       </div>
 
@@ -462,6 +547,9 @@ export function IslandTimelinePanel({
                 selectedDayEvents.map((ev) => (
                   <div
                     key={ev.id}
+                    draggable
+                    onDragStart={(e) => startScheduleDrag(e, ev)}
+                    title="可拖到画桌生成万能卡片"
                     className={`island-tl-month-side-item island-tl-month-side-item--${ev.kind}${ev.done ? " is-done" : ""}`}
                   >
                     <label className="island-tl-card-main">
@@ -474,11 +562,24 @@ export function IslandTimelinePanel({
                     </label>
                     <div className="island-tl-month-side-meta">
                       <span className="tabular-nums">
-                        {formatClock(ev.startAtMs)} - {formatClock(ev.endAtMs)}
+                        {resolveScheduleCategory(ev) === "todo"
+                          ? ev.allDay
+                            ? "当天待办"
+                            : `${formatClock(ev.startAtMs)} 前`
+                          : `${formatClock(ev.startAtMs)} - ${formatClock(ev.endAtMs)}`}
                       </span>
                       <span className={`island-tl-kind island-tl-kind--${ev.kind}`}>
-                        {ev.status === "pending" ? "待确认" : kindBadgeLabel(ev.kind)}
+                        {ev.status === "pending"
+                          ? "待确认"
+                          : resolveScheduleCategory(ev) === "todo"
+                            ? "待办"
+                            : kindBadgeLabel(ev.kind)}
                       </span>
+                      {normalizeScheduleInvolvement(ev.involvement) !== "self" ? (
+                        <span className={`island-tl-role-tag island-tl-role-tag--${normalizeScheduleInvolvement(ev.involvement)}`}>
+                          {involvementBadgeLabel(ev.involvement, ev.assignee)}
+                        </span>
+                      ) : null}
                       {ev.status === "pending" ? (
                         <button
                           type="button"
@@ -487,15 +588,7 @@ export function IslandTimelinePanel({
                         >
                           采纳
                         </button>
-                      ) : (
-                        <button
-                          type="button"
-                          className="island-tl-mini-btn"
-                          onClick={() => void onSendToBoard(ev)}
-                        >
-                          {ev.linkedNodeId ? "已关联" : "转看板"}
-                        </button>
-                      )}
+                      ) : null}
                     </div>
                   </div>
                 ))
@@ -623,64 +716,73 @@ export function IslandTimelinePanel({
         </div>
       ) : null}
 
-      {/* 动作条 */}
+      {/* 动作条：精简高频动作 + 齿轮收拢低频下拉框 */}
       <div className="island-tl-actions">
         <button
           type="button"
           className="island-hero-action"
           disabled={syncing}
-          title={lastSyncCursorTs > 0 ? "增量同步最新聊天日程（按住 Shift 点击可全量重扫近30天）" : "同步近30天 QQ/微信日程（阅后即焚）"}
+          title={lastSyncCursorTs > 0 ? "增量同步最新聊天日程（按住 Shift 点击可全量重扫近30天）" : "同步近30天 QQ/微信日程"}
           onClick={(e) => void onSyncRecent({ forceFull: e.shiftKey })}
         >
-          {syncing ? "日程识别中…" : lastSyncCursorTs > 0 ? "增量同步（Shift全量）" : "同步近30天（阅后即焚）"}
+          {syncing ? "日程识别中…" : lastSyncCursorTs > 0 ? "增量同步" : "同步近30天"}
         </button>
-        {llmModels.length > 0 ? (
-          <select
-            className="island-tl-model-select"
-            aria-label="选择日程识别模型"
-            title="选择用于日程识别的大模型"
-            value={effectiveScheduleModelId}
-            disabled={syncing}
-            onChange={(e) => setScheduleModelId(e.target.value)}
-          >
-            {llmModels.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.name || m.id}
-              </option>
-            ))}
-          </select>
-        ) : null}
-        <select
-          className="island-tl-model-select"
-          aria-label="后台定时静默同步"
-          title="开启后每隔固定时间在后台静默增量提取新日程"
-          value={String(autoSyncIntervalMin)}
-          onChange={(e) => setAutoSyncIntervalMin(Number(e.target.value))}
-        >
-          <option value="0">定时: 关</option>
-          <option value="15">每15分</option>
-          <option value="30">每30分</option>
-          <option value="60">每60分</option>
-        </select>
         <button
           type="button"
-          className="island-link-btn"
+          className={`island-tl-capsule-btn${addOpen ? " is-active" : ""}`}
           onClick={() => {
             setAddOpen((v) => !v);
             setTimetableOpen(false);
+            setProfileOpen(false);
           }}
         >
-          + 新建日程
+          + 新建
         </button>
         <button
           type="button"
-          className="island-link-btn"
+          className={`island-tl-capsule-btn${profileOpen ? " is-active" : ""}${profileConfigured ? " is-configured" : ""}`}
+          data-testid="island-profile-btn"
+          title="自定义我的身份、姓名、职称与补充偏好，随每次识别一起带入"
           onClick={() => {
+            setProfileOpen((v) => !v);
+            setAddOpen(false);
+            setTimetableOpen(false);
+          }}
+        >
+          {profileConfigured
+            ? `身份: ${(userProfile.name || userProfile.identity || userProfile.jobTitle || "已设").slice(0, 8)}`
+            : "身份/偏好"}
+        </button>
+        <button
+          type="button"
+          className={`island-tl-capsule-btn${timetableOpen ? " is-active" : ""}${semesterConfig ? " is-configured" : ""}`}
+          data-testid="island-timetable-btn"
+          aria-label="导入课表"
+          title="导入高校课表或设置教学周"
+          onClick={() => {
+            if (onOpenTimetableModal) {
+              setTimetableOpen(false);
+              setAddOpen(false);
+              setProfileOpen(false);
+              onOpenTimetableModal();
+              return;
+            }
             setTimetableOpen((v) => !v);
             setAddOpen(false);
+            setProfileOpen(false);
           }}
         >
           导入课表
+        </button>
+        <button
+          type="button"
+          className={`island-tl-capsule-btn${settingsOpen ? " is-active" : ""}`}
+          aria-expanded={settingsOpen}
+          aria-label="日程同步设置"
+          title="模型选择与后台定时同步设置"
+          onClick={() => setSettingsOpen((v) => !v)}
+        >
+          ⚙ 同步设置
         </button>
         {processStepsCount > 0 ? (
           <button type="button" className="island-link-btn" onClick={onOpenProcessModal}>
@@ -691,6 +793,103 @@ export function IslandTimelinePanel({
           <span className="island-tl-sync-meta">更新于 {lastSyncedLabel}</span>
         ) : null}
       </div>
+
+      {/* 折叠式设置台：模型与后台定时 */}
+      {settingsOpen ? (
+        <div className="island-tl-settings-bar">
+          {llmModels.length > 0 ? (
+            <label className="island-tl-setting-field">
+              <span>识别模型</span>
+              <select
+                className="island-tl-model-select"
+                aria-label="选择日程识别模型"
+                title="选择用于日程识别的模型"
+                value={effectiveScheduleModelId}
+                disabled={syncing}
+                onChange={(e) => setScheduleModelId(e.target.value)}
+              >
+                {llmModels.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name || m.id}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
+          <label className="island-tl-setting-field">
+            <span>自动同步</span>
+            <select
+              className="island-tl-model-select"
+              aria-label="后台定时静默同步"
+              title="开启后按固定间隔或每天指定时刻在后台静默增量提取"
+              value={String(autoSyncIntervalMin)}
+              onChange={(e) => setAutoSyncIntervalMin(Number(e.target.value))}
+            >
+              <option value="0">定时: 关</option>
+              <option value="15">每15分</option>
+              <option value="30">每30分</option>
+              <option value="60">每60分</option>
+              <option value="-1">每天指定</option>
+            </select>
+          </label>
+          {autoSyncIntervalMin === -1 ? (
+            <input
+              type="time"
+              className="island-tl-time-select"
+              aria-label="每天定时同步时间"
+              title="每天自动静默同步的具体时间"
+              value={autoSyncDailyTime}
+              onChange={(e) => setAutoSyncDailyTime(e.target.value)}
+            />
+          ) : null}
+        </div>
+      ) : null}
+
+      {/* 全天 08:00–22:00 横向密度时间轴 */}
+      {(() => {
+        const dayStart = parseDateKeyLocal(selectedDateKey);
+        dayStart.setHours(8, 0, 0, 0);
+        const startMs = dayStart.getTime();
+        const spanMs = 14 * 3600_000;
+        const nowPct = isToday ? Math.min(100, Math.max(0, ((nowMs - startMs) / spanMs) * 100)) : null;
+        return (
+          <div className={`island-tl-ruler${isToday ? " is-today" : ""}`} aria-hidden="true">
+            <div className="island-tl-ruler-labels tabular-nums">
+              <span>08:00</span>
+              <span>12:00</span>
+              <span className={isToday ? "is-now" : ""}>{isToday ? `现在 ${formatClock(nowMs)}` : "15:00"}</span>
+              <span>18:00</span>
+              <span>22:00</span>
+            </div>
+            <div className="island-tl-ruler-track">
+              <div className="island-tl-ruler-ticks">
+                <i style={{ left: "14.28%" }} />
+                <i style={{ left: "28.57%" }} />
+                <i style={{ left: "42.85%" }} />
+                <i style={{ left: "57.14%" }} />
+                <i style={{ left: "71.42%" }} />
+                <i style={{ left: "85.71%" }} />
+              </div>
+              {slice.timedEvents.map((ev) => {
+                const left = Math.min(98, Math.max(0, ((ev.startAtMs - startMs) / spanMs) * 100));
+                const right = Math.min(100, Math.max(left + 2, ((ev.endAtMs - startMs) / spanMs) * 100));
+                const isLive = isToday && !ev.done && nowMs >= ev.startAtMs && nowMs <= ev.endAtMs;
+                return (
+                  <span
+                    key={`r-${ev.id}`}
+                    title={`${formatClock(ev.startAtMs)}–${formatClock(ev.endAtMs)} ${ev.title}`}
+                    className={`island-tl-ruler-seg island-tl-ruler-seg--${ev.kind}${ev.done ? " is-done" : ""}${isLive ? " is-live" : ""}`}
+                    style={{ left: `${left}%`, width: `${Math.max(2, right - left)}%` }}
+                  />
+                );
+              })}
+              {nowPct !== null ? (
+                <span className="island-tl-ruler-now" style={{ left: `${nowPct}%` }} />
+              ) : null}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* 流水线进度条 */}
       {pipelineProgress && !processModalOpen ? (
@@ -716,13 +915,104 @@ export function IslandTimelinePanel({
         </div>
       ) : null}
 
-      {/* 内联新建表单 */}
+      {/* 内联用户身份与回答偏好表单 */}
+      {profileOpen ? (
+        <div className="island-tl-form" data-testid="island-profile-form">
+          <div className="island-tl-profile-head">
+            <strong>我的身份与回答偏好</strong>
+            <small>这些信息会随每次识别一起带入，辅助判断本人执行 / 需报名 / 指派他人</small>
+          </div>
+          <div className="island-tl-profile-grid">
+            <input
+              type="text"
+              value={profileName}
+              placeholder="姓名/常用称呼（如：张三）"
+              aria-label="姓名或常用称呼"
+              onChange={(e) => setProfileName(e.target.value)}
+            />
+            <input
+              type="text"
+              value={profileIdentity}
+              placeholder="身份/角色（如：班长、研发）"
+              aria-label="身份或角色"
+              onChange={(e) => setProfileIdentity(e.target.value)}
+            />
+            <input
+              type="text"
+              value={profileJobTitle}
+              placeholder="职称/职务（如：学习委员、主管）"
+              aria-label="职称或职务"
+              onChange={(e) => setProfileJobTitle(e.target.value)}
+            />
+          </div>
+          <textarea
+            rows={2}
+            value={profilePrompt}
+            placeholder="补充偏好说明（例如：比赛/活动通知大多需报名或转发全班，学院发给班委的任务由我组织或指派他人）…"
+            aria-label="补充偏好说明"
+            onChange={(e) => setProfilePrompt(e.target.value)}
+          />
+          <div className="island-tl-form-row">
+            <button type="button" className="island-hero-action" onClick={saveInlineProfile}>
+              保存身份
+            </button>
+            {profileConfigured ? (
+              <button
+                type="button"
+                className="island-tl-mini-btn"
+                onClick={() => {
+                  resetUserProfile();
+                }}
+              >
+                清空
+              </button>
+            ) : null}
+            <button type="button" className="island-tl-mini-btn" onClick={() => setProfileOpen(false)}>
+              收起
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {/* 内联新建表单（严格区分日程与待办） */}
       {addOpen ? (
-        <div className="island-tl-form">
+        <div className="island-tl-form" data-testid="island-add-form">
+          <div className="island-tl-form-row">
+            <div className="island-tl-seg" role="radiogroup" aria-label="事项类型">
+              <button
+                type="button"
+                role="radio"
+                aria-checked={draftCategory === "schedule"}
+                className={`island-tl-seg-btn${draftCategory === "schedule" ? " is-active" : ""}`}
+                onClick={() => {
+                  setDraftCategory("schedule");
+                  setDraftKind("fixed_event");
+                }}
+              >
+                日程（时间段）
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={draftCategory === "todo"}
+                className={`island-tl-seg-btn${draftCategory === "todo" ? " is-active" : ""}`}
+                onClick={() => {
+                  setDraftCategory("todo");
+                  setDraftKind("flexible_task");
+                }}
+              >
+                待办（当天事项）
+              </button>
+            </div>
+          </div>
           <input
             type="text"
             value={draftTitle}
-            placeholder="日程标题（例如：科研组会 / 提交报告）…"
+            placeholder={
+              draftCategory === "todo"
+                ? "待办标题（例如：提交实验报告 / 整理会议纪要）…"
+                : "日程标题（例如：科研组会 / 下午面试）…"
+            }
             onChange={(e) => setDraftTitle(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") {
@@ -732,31 +1022,26 @@ export function IslandTimelinePanel({
             }}
           />
           <div className="island-tl-form-row">
-            <input
-              type="time"
-              value={draftTime}
-              onChange={(e) => setDraftTime(e.target.value)}
-              aria-label="开始时间"
-            />
-            <select
-              value={draftDuration}
-              onChange={(e) => setDraftDuration(Number(e.target.value))}
-              aria-label="预计时长"
-            >
-              <option value={30}>30 分钟</option>
-              <option value={60}>1 小时</option>
-              <option value={90}>1.5 小时</option>
-              <option value={120}>2 小时</option>
-            </select>
-            <select
-              value={draftKind}
-              onChange={(e) => setDraftKind(e.target.value as ScheduleKind)}
-              aria-label="日程类型"
-            >
-              <option value="fixed_event">固定会议/活动</option>
-              <option value="deadline">截止 DDL</option>
-              <option value="flexible_task">弹性待办</option>
-            </select>
+            {draftCategory === "schedule" ? (
+              <>
+                <input
+                  type="time"
+                  value={draftTime}
+                  onChange={(e) => setDraftTime(e.target.value)}
+                  aria-label="开始时间"
+                />
+                <select
+                  value={draftDuration}
+                  onChange={(e) => setDraftDuration(Number(e.target.value))}
+                  aria-label="预计时长"
+                >
+                  <option value={30}>30 分钟</option>
+                  <option value={60}>1 小时</option>
+                  <option value={90}>1.5 小时</option>
+                  <option value={120}>2 小时</option>
+                </select>
+              </>
+            ) : null}
             <button type="button" className="island-hero-action" onClick={submitManual}>
               添加
             </button>
@@ -791,199 +1076,277 @@ export function IslandTimelinePanel({
         </div>
       ) : null}
 
-      {/* 置顶 DDL 条 */}
-      {slice.deadlines.length > 0 ? (
-        <div className="island-tl-ddl-strip">
-          {slice.deadlines.map((ddl) => (
-            <div key={ddl.id} className={`island-tl-ddl-chip${ddl.done ? " is-done" : ""}`}>
-              <label className="island-tl-ddl-main">
-                <input
-                  type="checkbox"
-                  checked={Boolean(ddl.done)}
-                  onChange={() => toggleDone(ddl.id)}
-                />
-                <span className="island-tl-ddl-tag">DDL {formatClock(ddl.startAtMs)}</span>
-                <span className="island-tl-ddl-title">{ddl.title}</span>
-              </label>
-              <span className="island-tl-row-ops">
-                <button
-                  type="button"
-                  className="island-tl-mini-btn"
-                  title="发送到当前看板拆解任务"
-                  onClick={() => void onSendToBoard(ddl)}
-                >
-                  {ddl.linkedNodeId ? "已在看板" : "转看板"}
-                </button>
-                <button
-                  type="button"
-                  className="island-tl-mini-btn"
-                  aria-label={`删除 ${ddl.title}`}
-                  onClick={() => removeEvent(ddl.id)}
-                >
-                  ×
-                </button>
-              </span>
+      {/* 双栏主体：左栏比例时刻轴 / 右栏今日待办与AI待确认 */}
+      <div className={`island-tl-split${slice.todos.length === 0 && slice.pendingAll.length === 0 ? " is-single-col" : ""}`}>
+        {/* 左栏：日程时间轴（带纵向比例时刻卡片，可拖到画板） */}
+        <div className="island-tl-body island-tl-main-col" data-testid="island-schedule-section">
+          {(slice.todos.length > 0 || slice.timedEvents.length > 0) ? (
+            <div className="island-tl-section-head">
+              <span className="island-tl-section-title">日程时间轴</span>
+              <span className="island-tl-section-sub">可拖到画板</span>
+              <span className="island-tl-section-count tabular-nums">{slice.timedEvents.length}</span>
             </div>
-          ))}
-        </div>
-      ) : null}
-
-      {/* 极简纵向时间轴主体 */}
-      <div className="island-tl-body">
-        {timelineRows.length === 0 ? (
-          <div className="island-tl-empty">
-            <p>当天暂无安排</p>
-            <small>可点击上方「同步近30天」从微信/QQ 自动提取，或手动「+ 新建日程」</small>
-            {nextBusyDay ? (
-              <button
-                type="button"
-                className="island-tl-jump-btn"
-                onClick={() => setSelectedDateKey(nextBusyDay.dateKey)}
-              >
-                跳到 {formatDateHeading(nextBusyDay.dateKey, todayKey)}（{nextBusyDay.count} 项日程）→
-              </button>
-            ) : null}
-          </div>
-        ) : (
-          timelineRows.map((row, idx) => {
-            if (row.rowType === "now") {
-              return (
-                <div key="now-line" className="island-tl-now-line">
-                  <span className="tabular-nums">{formatClock(nowMs)}</span>
-                  <span className="island-tl-now-bar" />
-                  <span>现在</span>
-                </div>
-              );
-            }
-            if (row.rowType === "gap") {
-              return (
-                <div key={`gap-${idx}`} className="island-tl-gap">
-                  <span className="island-tl-time tabular-nums">
-                    {formatClock(row.startAtMs)} - {formatClock(row.endAtMs)}
-                  </span>
+          ) : null}
+          {timelineRows.length === 0 ? (
+            slice.todos.length > 0 ? (
+              <div className="island-tl-empty-inline">当天暂无固定时间段日程</div>
+            ) : (
+              <div className="island-tl-empty">
+                <p>当天暂无日程与待办</p>
+                <small>可点击上方「同步近30天」从微信/QQ 自动提取，或导入高校课表</small>
+                {onOpenTimetableModal ? (
                   <button
                     type="button"
-                    className="island-tl-gap-slot"
-                    onClick={() => {
-                      setDraftTime(formatClock(row.startAtMs));
-                      setDraftDuration(Math.min(120, Math.max(30, row.durationMin)));
-                      setDraftKind("flexible_task");
-                      setAddOpen(true);
-                      setTimetableOpen(false);
-                    }}
+                    className="island-tl-jump-btn"
+                    onClick={onOpenTimetableModal}
                   >
-                    <span>空闲 {formatDuration(row.durationMin)}</span>
-                    <span>+ 安排</span>
+                    登录教务导入课表 / 设置教学周 →
                   </button>
-                </div>
-              );
-            }
-            const ev = row.event;
-            const hasConflict = slice.conflictIds.has(ev.id);
-            return (
-              <div
-                key={ev.id}
-                className={`island-tl-row island-tl-row--${ev.kind}${ev.done ? " is-done" : ""}${hasConflict ? " is-conflict" : ""}`}
-              >
-                <span className="island-tl-time tabular-nums">
-                  {formatClock(ev.startAtMs)} - {formatClock(ev.endAtMs)}
-                </span>
-                <div className="island-tl-card">
-                  <label className="island-tl-card-main">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(ev.done)}
-                      onChange={() => toggleDone(ev.id)}
-                    />
-                    <span className="island-tl-card-title">{ev.title}</span>
-                  </label>
-                  <div className="island-tl-card-meta">
-                    <span className={`island-tl-kind island-tl-kind--${ev.kind}`}>
-                      {kindBadgeLabel(ev.kind)}
-                    </span>
-                    {hasConflict ? <span className="island-tl-conflict-tag">冲突</span> : null}
-                    <span className="island-tl-origin">{ev.originLabel}</span>
-                    <span className="island-tl-row-ops">
-                      {ev.kind !== "course_anchor" ? (
-                        <button
-                          type="button"
-                          className="island-tl-mini-btn"
-                          title="转入当前画桌看板拆解执行"
-                          onClick={() => void onSendToBoard(ev)}
-                        >
-                          {ev.linkedNodeId ? "已关联" : "转看板"}
-                        </button>
-                      ) : null}
+                ) : null}
+                {nextBusyDay ? (
+                  <button
+                    type="button"
+                    className="island-tl-jump-btn"
+                    onClick={() => setSelectedDateKey(nextBusyDay.dateKey)}
+                  >
+                    跳到 {formatDateHeading(nextBusyDay.dateKey, todayKey)}（{nextBusyDay.count} 项）→
+                  </button>
+                ) : null}
+              </div>
+            )
+          ) : (
+            <div className="island-tl-rail-list">
+              {timelineRows.map((row, idx) => {
+                if (row.rowType === "now") {
+                  return (
+                    <div key="now-line" className="island-tl-now-line">
+                      <span className="island-tl-now-clock tabular-nums">{formatClock(nowMs)}</span>
+                      <span className="island-tl-now-dot" aria-hidden="true" />
+                      <span className="island-tl-now-bar" />
+                      <span className="island-tl-now-label">现在</span>
+                    </div>
+                  );
+                }
+                if (row.rowType === "gap") {
+                  return (
+                    <div key={`gap-${idx}`} className="island-tl-gap">
+                      <div className="island-tl-time-col tabular-nums">
+                        <span>{formatClock(row.startAtMs)}</span>
+                        <small>{formatClock(row.endAtMs)}</small>
+                      </div>
+                      <div className="island-tl-rail-col" aria-hidden="true">
+                        <span className="island-tl-dot island-tl-dot--gap" />
+                      </div>
                       <button
                         type="button"
-                        className="island-tl-mini-btn"
-                        aria-label={`删除 ${ev.title}`}
-                        onClick={() => removeEvent(ev.id)}
+                        className="island-tl-gap-slot"
+                        onClick={() => {
+                          setDraftCategory("schedule");
+                          setDraftTime(formatClock(row.startAtMs));
+                          setDraftDuration(Math.min(120, Math.max(30, row.durationMin)));
+                          setDraftKind("fixed_event");
+                          setAddOpen(true);
+                          setTimetableOpen(false);
+                          setProfileOpen(false);
+                        }}
                       >
-                        ×
+                        <span>空闲 {formatDuration(row.durationMin)}</span>
+                        <span>+ 安排</span>
                       </button>
-                    </span>
+                    </div>
+                  );
+                }
+                const ev = row.event;
+                const hasConflict = slice.conflictIds.has(ev.id);
+                const inv = normalizeScheduleInvolvement(ev.involvement);
+                const isLive = isToday && !ev.done && nowMs >= ev.startAtMs && nowMs <= ev.endAtMs;
+                return (
+                  <div
+                    key={ev.id}
+                    draggable
+                    onDragStart={(e) => startScheduleDrag(e, ev)}
+                    title="可拖到画桌生成万能卡片"
+                    className={`island-tl-row island-tl-row--${ev.kind}${ev.done ? " is-done" : ""}${hasConflict ? " is-conflict" : ""}${isLive ? " is-live" : ""}`}
+                  >
+                    <div className="island-tl-time-col tabular-nums">
+                      <span>{formatClock(ev.startAtMs)}</span>
+                      <small>{formatClock(ev.endAtMs)}</small>
+                    </div>
+                    <div className="island-tl-rail-col" aria-hidden="true">
+                      <span className={`island-tl-dot island-tl-dot--${ev.kind}${hasConflict ? " is-conflict" : ""}${isLive ? " is-live" : ""}`} />
+                    </div>
+                    <div className="island-tl-card">
+                      <div className="island-tl-card-top">
+                        <label className="island-tl-card-main">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(ev.done)}
+                            onChange={() => toggleDone(ev.id)}
+                          />
+                          <span className="island-tl-card-title">{ev.title}</span>
+                        </label>
+                        {isLive ? <span className="island-tl-live-tag">进行中</span> : null}
+                        <button
+                          type="button"
+                          className="island-tl-mini-btn island-tl-del-btn"
+                          aria-label={`删除 ${ev.title}`}
+                          onClick={() => removeEvent(ev.id)}
+                        >
+                          ×
+                        </button>
+                      </div>
+                      <div className="island-tl-card-meta">
+                        <span className={`island-tl-kind island-tl-kind--${ev.kind}`}>
+                          {kindBadgeLabel(ev.kind)}
+                        </span>
+                        {inv !== "self" ? (
+                          <span className={`island-tl-role-tag island-tl-role-tag--${inv}`}>
+                            {involvementBadgeLabel(inv, ev.assignee)}
+                          </span>
+                        ) : null}
+                        {hasConflict ? <span className="island-tl-conflict-tag">时间冲突</span> : null}
+                        <span className="island-tl-origin">
+                          {ev.summary && ev.summary !== ev.title ? ev.summary : ev.originLabel}
+                        </span>
+                      </div>
+                    </div>
                   </div>
-                </div>
-              </div>
-            );
-          })
-        )}
-      </div>
-
-      {/* 底部 AI 待确认收件箱 */}
-      {slice.pendingAll.length > 0 ? (
-        <div className="island-tl-inbox" data-testid="island-schedule-inbox">
-          <div className="island-tl-inbox-head">
-            <span>
-              AI 待确认 <strong className="tabular-nums">({slice.pendingAll.length})</strong>
-            </span>
-            <button type="button" className="island-link-btn" onClick={acceptAllPending}>
-              全部放入时间轴
-            </button>
-          </div>
-          <div className="island-tl-inbox-list">
-            {slice.pendingAll.slice(0, 4).map((item) => (
-              <div key={item.id} className="island-tl-inbox-item">
-                <div className="island-tl-inbox-info">
-                  <strong>{item.title}</strong>
-                  <small className="tabular-nums">
-                    <button
-                      type="button"
-                      className="island-tl-inbox-date-btn"
-                      title="跳到该日期预览时间轴"
-                      onClick={() => setSelectedDateKey(toLocalDateKey(item.startAtMs))}
-                    >
-                      {toLocalDateKey(item.startAtMs).slice(5)} {formatClock(item.startAtMs)}
-                    </button>
-                    {" · "}
-                    {item.originLabel}
-                  </small>
-                </div>
-                <div className="island-tl-inbox-ops">
-                  <button
-                    type="button"
-                    className="island-tl-accept-btn"
-                    onClick={() => {
-                      acceptPending(item.id);
-                      setSelectedDateKey(toLocalDateKey(item.startAtMs));
-                    }}
-                  >
-                    采纳
-                  </button>
-                  <button
-                    type="button"
-                    className="island-tl-mini-btn"
-                    onClick={() => dismissPending(item.id)}
-                  >
-                    忽略
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
+                );
+              })}
+            </div>
+          )}
         </div>
-      ) : null}
+
+        {/* 右栏：今日待办 + AI 待确认收件箱 */}
+        {(slice.todos.length > 0 || slice.pendingAll.length > 0) ? (
+          <aside className="island-tl-side-col">
+            {slice.todos.length > 0 ? (
+              <div className="island-tl-todo-section" data-testid="island-todo-section">
+                <div className="island-tl-section-head">
+                  <span className="island-tl-section-title">今日待办</span>
+                  <span className="island-tl-section-count tabular-nums">
+                    {slice.todos.filter((t) => !t.done).length}/{slice.todos.length}
+                  </span>
+                </div>
+                <div className="island-tl-ddl-strip">
+                  {slice.todos.map((todo) => {
+                    const inv = normalizeScheduleInvolvement(todo.involvement);
+                    return (
+                      <div
+                        key={todo.id}
+                        draggable
+                        onDragStart={(e) => startScheduleDrag(e, todo)}
+                        title="可拖到画桌生成万能卡片"
+                        className={`island-tl-todo-item${todo.done ? " is-done" : ""}`}
+                      >
+                        <label className="island-tl-ddl-main">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(todo.done)}
+                            onChange={() => toggleDone(todo.id)}
+                          />
+                          <span className="island-tl-todo-tag">
+                            {!todo.allDay && todo.kind === "deadline" ? `${formatClock(todo.startAtMs)}前` : "待办"}
+                          </span>
+                          <span className="island-tl-ddl-title">{todo.title}</span>
+                          {inv !== "self" ? (
+                            <span className={`island-tl-role-tag island-tl-role-tag--${inv}`}>
+                              {involvementBadgeLabel(inv, todo.assignee)}
+                            </span>
+                          ) : null}
+                        </label>
+                        <span className="island-tl-row-ops">
+                          <button
+                            type="button"
+                            className="island-tl-mini-btn"
+                            aria-label={`删除 ${todo.title}`}
+                            onClick={() => removeEvent(todo.id)}
+                          >
+                            ×
+                          </button>
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
+
+            {slice.pendingAll.length > 0 ? (
+              <div className="island-tl-inbox" data-testid="island-schedule-inbox">
+                <div className="island-tl-inbox-head">
+                  <span>
+                    AI 待确认 <strong className="tabular-nums">({slice.pendingAll.length})</strong>
+                  </span>
+                  <button type="button" className="island-link-btn" onClick={acceptAllPending}>
+                    全部采纳
+                  </button>
+                </div>
+                <div className="island-tl-inbox-list">
+                  {slice.pendingAll.slice(0, 4).map((item) => {
+                    const cat = resolveScheduleCategory(item);
+                    const inv = normalizeScheduleInvolvement(item.involvement);
+                    const timeLabel =
+                      cat === "todo" && item.allDay
+                        ? "当天待办"
+                        : cat === "todo" && item.kind === "deadline"
+                          ? `截止 ${formatClock(item.startAtMs)}`
+                          : formatClock(item.startAtMs);
+                    return (
+                      <div key={item.id} className="island-tl-inbox-item">
+                        <div className="island-tl-inbox-info">
+                          <div className="island-tl-inbox-title-row">
+                            <span className={`island-tl-cat-tag island-tl-cat-tag--${cat}`}>
+                              {cat === "todo" ? "待办" : "日程"}
+                            </span>
+                            {inv !== "self" ? (
+                              <span className={`island-tl-role-tag island-tl-role-tag--${inv}`}>
+                                {involvementBadgeLabel(inv, item.assignee)}
+                              </span>
+                            ) : null}
+                            <strong>{item.title}</strong>
+                          </div>
+                          <small className="tabular-nums">
+                            <button
+                              type="button"
+                              className="island-tl-inbox-date-btn"
+                              title="跳到该日期预览"
+                              onClick={() => setSelectedDateKey(toLocalDateKey(item.startAtMs))}
+                            >
+                              {toLocalDateKey(item.startAtMs).slice(5)} {timeLabel}
+                            </button>
+                            {" · "}
+                            {item.originLabel}
+                          </small>
+                        </div>
+                        <div className="island-tl-inbox-ops">
+                          <button
+                            type="button"
+                            className="island-tl-accept-btn"
+                            onClick={() => {
+                              acceptPending(item.id);
+                              setSelectedDateKey(toLocalDateKey(item.startAtMs));
+                            }}
+                          >
+                            采纳
+                          </button>
+                          <button
+                            type="button"
+                            className="island-tl-mini-btn"
+                            onClick={() => dismissPending(item.id)}
+                          >
+                            忽略
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
+          </aside>
+        ) : null}
+      </div>
         </>
       )}
     </div>

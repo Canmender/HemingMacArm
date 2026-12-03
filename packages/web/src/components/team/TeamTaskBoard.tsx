@@ -174,6 +174,30 @@ export function TeamTaskBoard({
     void load();
   }, [load]);
 
+  // 团队任务看板实时刷新：监听服务端推送事件、切回窗口或 15s 轮询（仅登录态），不重置用户当前筛选与打开的详情
+  useEffect(() => {
+    if (!teamId) return;
+    const silentRefresh = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      void fetchWorkspaceTeam(teamId)
+        .then((snap) => {
+          setTasks(snap.tasks);
+          setPlans(snap.plans ?? []);
+        })
+        .catch(() => undefined);
+    };
+    window.addEventListener("heming:task-drawer-refresh", silentRefresh);
+    window.addEventListener("heming:team-board-updated", silentRefresh);
+    window.addEventListener("focus", silentRefresh);
+    const timer = currentUserId ? window.setInterval(silentRefresh, 15_000) : null;
+    return () => {
+      window.removeEventListener("heming:task-drawer-refresh", silentRefresh);
+      window.removeEventListener("heming:team-board-updated", silentRefresh);
+      window.removeEventListener("focus", silentRefresh);
+      if (timer !== null) window.clearInterval(timer);
+    };
+  }, [currentUserId, teamId]);
+
   // 团队信号深链：任务加载出来后打开它的详情，随后由宿主清掉 focusTaskId，不会反复弹开。
   useEffect(() => {
     if (!focusTaskId || !tasks.some((t) => t.id === focusTaskId)) return;

@@ -25,15 +25,20 @@ import {
   type PatchNodeInput,
   type RadarConflictDTO,
   type ReviewDecision,
+  type TeamBoardDTO,
   type WireEndpoints,
 } from "../lib/v2Contract.js";
 import {
   LOCAL_TEAM_ID,
   createLocalBlueprintBackend,
+  createTeamBoard as apiCreateTeamBoard,
+  deleteTeamBoard as apiDeleteTeamBoard,
   deriveMemberLoadsFromNodes,
+  fetchTeamBoards,
   localBlueprintStorageKey,
   isBackendUnavailable,
   remoteBlueprintBackend,
+  renameTeamBoard as apiRenameTeamBoard,
   resolveTeamContext,
   type BlueprintBackend,
   type LocalBlueprintBackend,
@@ -146,8 +151,9 @@ export type BoardScope = "personal" | "team";
 export type BoardTransferMode = "copy" | "move";
 export interface BoardTransferTarget {
   scope: BoardScope;
-  /** 个人看板传个人 boardId；团队看板传 teamId。 */
+  /** 个人看板传个人 boardId；团队看板传 teamId（子看板再传 boardId）。 */
   id: string;
+  boardId?: string;
   name?: string;
 }
 export type BoardTransferResult =
@@ -166,6 +172,7 @@ export interface CollaboratorCursor {
   x: number;
   y: number;
   mode: "browse" | "drag" | "wire";
+  boardId?: string;
   nodeId?: string;
   at: number;
 }
@@ -188,11 +195,13 @@ interface BlueprintState {
   conflicts: RadarConflictDTO[];
   memberLoads: BlueprintSnapshotDTO["memberLoads"];
   personalBoards: PersonalBoardMeta[];
+  teamBoards: TeamBoardDTO[];
   activeBoardId: string;
   activeBoardScope: BoardScope;
 
   selectedNodeId: string | null;
   selectedNodeIds: string[];
+  draggingNodeIds: string[];
   spotlightUserId: string | null;
   collaborators: Record<string, CollaboratorCursor>;
   followedUserId: string | null;
@@ -218,7 +227,12 @@ interface BlueprintState {
   overlay: V2Overlay | null;
 
   init: (options?: { force?: boolean }) => Promise<void>;
-  switchTeam: (teamId: string) => Promise<void>;
+  switchTeam: (teamId: string, boardId?: string) => Promise<void>;
+  refreshTeamBoards: () => Promise<void>;
+  switchTeamBoard: (boardId: string) => Promise<void>;
+  createTeamBoard: (name: string) => Promise<TeamBoardDTO | null>;
+  renameTeamBoard: (boardId: string, name: string) => Promise<boolean>;
+  deleteTeamBoard: (boardId: string) => Promise<boolean>;
   switchPersonalBoard: (boardId: string) => Promise<void>;
   createPersonalBoard: (name: string) => Promise<PersonalBoardMeta | null>;
   renamePersonalBoard: (boardId: string, name: string) => boolean;
@@ -239,6 +253,8 @@ interface BlueprintState {
   undo: () => Promise<boolean>;
   recordNodeMoveUndo: (origins: Array<{ id: string; x: number; y: number }>) => void;
   refresh: () => Promise<void>;
+  refreshMembers: () => Promise<void>;
+  setDraggingNodes: (nodeIds: string[]) => void;
   select: (nodeId: string | null, options?: { additive?: boolean }) => void;
   selectMany: (nodeIds: string[]) => void;
   setFollowedUser: (userId: string | null) => void;
@@ -489,6 +505,10 @@ function currentUserId(): string | null {
   return useAuthStore.getState().user?.id ?? null;
 }
 
+function activeTeamBoardId(state: { activeBoardScope: BoardScope; activeBoardId: string }): string | undefined {
+  return state.activeBoardScope === "team" ? state.activeBoardId : undefined;
+}
+
 function personalBoardsForCurrentUser(now = Date.now()): PersonalBoardMeta[] {
   return loadOrMigratePersonalBoards(personalStorage(), currentUserId(), now);
 }
@@ -519,11 +539,13 @@ export const useBlueprintStore = create<BlueprintState>()((set, get) => ({
   conflicts: [],
   memberLoads: [],
   personalBoards: [],
+  teamBoards: [],
   activeBoardId: LOCAL_TEAM_ID,
   activeBoardScope: "personal",
 
   selectedNodeId: null,
   selectedNodeIds: [],
+  draggingNodeIds: [],
   spotlightUserId: null,
   collaborators: {},
   followedUserId: null,
@@ -583,8 +605,12 @@ export const useBlueprintStore = create<BlueprintState>()((set, get) => ({
 
       const remoteAttempt = remoteBlueprintBackend;
       try {
-        const snapshot = await remoteAttempt.load(context.teamId);
+        const [snapshot, tBoards] = await Promise.all([
+          remoteAttempt.load(context.teamId),
+          fetchTeamBoards(context.teamId).catch(() => []),
+        ]);
         backend = remoteAttempt;
+        const defaultBoard = tBoards.find((b) => b.isDefault) ?? tBoards[0];
         set({
           phase: "ready",
           localOnly: false,
@@ -596,7 +622,8 @@ export const useBlueprintStore = create<BlueprintState>()((set, get) => ({
           conflicts: snapshot.conflicts,
           memberLoads: snapshot.memberLoads.length > 0 ? snapshot.memberLoads : deriveMemberLoadsFromNodes(snapshot.nodes),
           personalBoards: boards,
-          activeBoardId: context.teamId,
+          teamBoards: tBoards.length > 0 ? tBoards : [{ id: context.teamId, teamId: context.teamId, name: "主画布（默认）", isDefault: true, cardCount: snapshot.nodes.length, createdAt: new Date().toISOString() }],
+          activeBoardId: defaultBoard?.id ?? context.teamId,
           activeBoardScope: "team",
           selectedNodeId: null,
           selectedNodeIds: [],
@@ -640,8 +667,9 @@ export const useBlueprintStore = create<BlueprintState>()((set, get) => ({
     }
   },
 
-  async switchTeam(teamId) {
-    if (!teamId || teamId === get().teamId) return;
+  async switchTeam(teamId, boardId) {
+    if (!teamId) return;
+    if (teamId === get().teamId && get().activeBoardScope === "team" && (!boardId || boardId === get().activeBoardId)) return;
     resetUndoHistory();
     set({ phase: "loading", modal: null, overlay: null });
     const context = await resolveTeamContext(teamId);
@@ -651,7 +679,11 @@ export const useBlueprintStore = create<BlueprintState>()((set, get) => ({
       return;
     }
     try {
-      const snapshot = await remoteBlueprintBackend.load(context.teamId);
+      const targetBoardId = boardId ?? context.teamId;
+      const [snapshot, tBoards] = await Promise.all([
+        remoteBlueprintBackend.load(context.teamId, targetBoardId),
+        fetchTeamBoards(context.teamId).catch(() => []),
+      ]);
       backend = remoteBlueprintBackend;
       set({
         phase: "ready",
@@ -663,7 +695,8 @@ export const useBlueprintStore = create<BlueprintState>()((set, get) => ({
         wires: snapshot.wires,
         conflicts: snapshot.conflicts,
         memberLoads: snapshot.memberLoads.length > 0 ? snapshot.memberLoads : deriveMemberLoadsFromNodes(snapshot.nodes),
-        activeBoardId: context.teamId,
+        teamBoards: tBoards.length > 0 ? tBoards : [{ id: context.teamId, teamId: context.teamId, name: "主画布（默认）", isDefault: true, cardCount: snapshot.nodes.length, createdAt: new Date().toISOString() }],
+        activeBoardId: targetBoardId,
         activeBoardScope: "team",
         selectedNodeId: null,
         selectedNodeIds: [],
@@ -695,6 +728,7 @@ export const useBlueprintStore = create<BlueprintState>()((set, get) => ({
         wires: snapshot.wires,
         conflicts: [],
         memberLoads: snapshot.memberLoads,
+        teamBoards: [{ id: context.teamId, teamId: context.teamId, name: "主画布（默认）", isDefault: true, cardCount: snapshot.nodes.length, createdAt: new Date().toISOString() }],
         activeBoardId: context.teamId,
         activeBoardScope: "team",
         selectedNodeId: null,
@@ -706,6 +740,102 @@ export const useBlueprintStore = create<BlueprintState>()((set, get) => ({
         pending: null,
         spotlightUserId: null,
       });
+    }
+  },
+
+  async refreshTeamBoards() {
+    const state = get();
+    if (state.localOnly || state.activeBoardScope !== "team" || !state.teamId) return;
+    try {
+      const boards = await fetchTeamBoards(state.teamId);
+      if (get().teamId === state.teamId) set({ teamBoards: boards });
+    } catch {
+      /* 静默失败 */
+    }
+  },
+
+  async switchTeamBoard(boardId) {
+    const state = get();
+    if (!boardId) return;
+    if (state.activeBoardScope === "team" && state.activeBoardId === boardId) return;
+    if (state.localOnly || state.activeBoardScope !== "team") {
+      await get().switchTeam(state.teamId, boardId);
+      return;
+    }
+    resetUndoHistory();
+    set({ phase: "loading", modal: null, overlay: null });
+    try {
+      const snapshot = await remoteBlueprintBackend.load(state.teamId, boardId);
+      backend = remoteBlueprintBackend;
+      set((current) => ({
+        phase: "ready",
+        nodes: snapshot.nodes,
+        wires: snapshot.wires,
+        conflicts: snapshot.conflicts,
+        memberLoads: snapshot.memberLoads.length > 0 ? snapshot.memberLoads : deriveMemberLoadsFromNodes(snapshot.nodes),
+        activeBoardId: boardId,
+        selectedNodeId: null,
+        selectedNodeIds: [],
+        sealMoment: null,
+        dossierNodeId: null,
+        pending: null,
+        teamBoards: current.teamBoards.map((b) =>
+          b.id === boardId ? { ...b, cardCount: snapshot.nodes.length } : b,
+        ),
+      }));
+    } catch (error) {
+      set({ phase: "ready" });
+      get().pushNotice(errorMessage(error), "quiet");
+    }
+  },
+
+  async createTeamBoard(name) {
+    const state = get();
+    const trimmed = name.trim();
+    if (!trimmed || state.localOnly || state.activeBoardScope !== "team") return null;
+    try {
+      const board = await apiCreateTeamBoard(state.teamId, trimmed);
+      set((current) => ({ teamBoards: [...current.teamBoards, board] }));
+      await get().switchTeamBoard(board.id);
+      get().pushNotice(`已新建团队看板「${board.name}」`, "quiet");
+      return board;
+    } catch (error) {
+      get().pushNotice(errorMessage(error), "quiet");
+      return null;
+    }
+  },
+
+  async renameTeamBoard(boardId, name) {
+    const state = get();
+    const trimmed = name.trim();
+    if (!trimmed || state.localOnly || state.activeBoardScope !== "team") return false;
+    try {
+      const updated = await apiRenameTeamBoard(state.teamId, boardId, trimmed);
+      set((current) => ({
+        teamBoards: current.teamBoards.map((b) => (b.id === boardId ? updated : b)),
+      }));
+      return true;
+    } catch (error) {
+      get().pushNotice(errorMessage(error), "quiet");
+      return false;
+    }
+  },
+
+  async deleteTeamBoard(boardId) {
+    const state = get();
+    if (state.localOnly || state.activeBoardScope !== "team" || boardId === state.teamId) return false;
+    try {
+      await apiDeleteTeamBoard(state.teamId, boardId);
+      const remaining = get().teamBoards.filter((b) => b.id !== boardId);
+      set({ teamBoards: remaining });
+      if (get().activeBoardId === boardId) {
+        const fallback = remaining.find((b) => b.isDefault) ?? remaining[0];
+        if (fallback) await get().switchTeamBoard(fallback.id);
+      }
+      return true;
+    } catch (error) {
+      get().pushNotice(errorMessage(error), "quiet");
+      return false;
     }
   },
 
@@ -738,6 +868,7 @@ export const useBlueprintStore = create<BlueprintState>()((set, get) => ({
       conflicts: [],
       memberLoads: snapshot.memberLoads,
       personalBoards: boards,
+      teamBoards: [],
       activeBoardId: board.id,
       activeBoardScope: "personal",
       selectedNodeId: null,
@@ -942,13 +1073,14 @@ export const useBlueprintStore = create<BlueprintState>()((set, get) => ({
     const state = get();
     const node = nodeById(state.nodes, nodeId);
     if (!node) return { ok: false, message: "这张卡已经不在当前看板上。" };
-    if (state.activeBoardScope === target.scope && state.activeBoardId === target.id) {
+    const destBoardId = target.scope === "team" ? (target.boardId ?? target.id) : target.id;
+    if (state.activeBoardScope === target.scope && state.activeBoardId === destBoardId) {
       return { ok: false, message: "源看板与目标看板相同。" };
     }
     const targetName = target.name
       ?? (target.scope === "personal"
         ? state.personalBoards.find((board) => board.id === target.id)?.name
-        : undefined)
+        : state.teamBoards.find((board) => board.id === destBoardId)?.name)
       ?? (target.scope === "personal" ? "个人看板" : "团队看板");
     try {
       const input = transferInput(node);
@@ -956,7 +1088,7 @@ export const useBlueprintStore = create<BlueprintState>()((set, get) => ({
         ? await createLocalBlueprintBackend({
             persistKey: personalBoardSnapshotStorageKey(currentUserId(), target.id),
           }).createNode(target.id, input)
-        : await remoteBlueprintBackend.createNode(target.id, input);
+        : await remoteBlueprintBackend.createNode(target.id, input, target.boardId);
       if (mode === "move") {
         await get().deleteNode(nodeId);
         if (get().nodes.some((item) => item.id === nodeId)) {
@@ -982,13 +1114,14 @@ export const useBlueprintStore = create<BlueprintState>()((set, get) => ({
     if (!frame || members.length === 0) {
       return { ok: false, message: "这个分组已经不在当前看板上。" };
     }
-    if (state.activeBoardScope === target.scope && state.activeBoardId === target.id) {
+    const destBoardId = target.scope === "team" ? (target.boardId ?? target.id) : target.id;
+    if (state.activeBoardScope === target.scope && state.activeBoardId === destBoardId) {
       return { ok: false, message: "源看板与目标看板相同。" };
     }
     const targetName = target.name
       ?? (target.scope === "personal"
         ? state.personalBoards.find((board) => board.id === target.id)?.name
-        : undefined)
+        : state.teamBoards.find((board) => board.id === destBoardId)?.name)
       ?? (target.scope === "personal" ? "个人看板" : "团队看板");
     const backend = target.scope === "personal"
       ? createLocalBlueprintBackend({ persistKey: personalBoardSnapshotStorageKey(currentUserId(), target.id) })
@@ -1002,7 +1135,7 @@ export const useBlueprintStore = create<BlueprintState>()((set, get) => ({
         const result = await backend.createNode(target.id, {
           ...transferInput(node),
           meta: clearFrameMeta(node.meta),
-        });
+        }, target.boardId);
         idMap.set(node.id, result.node.id);
         created.push(result.node);
       }
@@ -1021,7 +1154,7 @@ export const useBlueprintStore = create<BlueprintState>()((set, get) => ({
         const sourceNode = members[index]!;
         const updated = await backend.patchNode(target.id, createdNode.id, {
           meta: { ...clearFrameMeta(sourceNode.meta), ...nextFrameMeta },
-        });
+        }, target.boardId);
         created[index] = updated.node;
       }
 
@@ -1036,7 +1169,7 @@ export const useBlueprintStore = create<BlueprintState>()((set, get) => ({
           toPin: wire.toPin,
           type: wire.type,
           ...(wire.meta ? { meta: wire.meta } : {}),
-        }).catch(() => undefined);
+        }, target.boardId).catch(() => undefined);
       }
 
       if (mode === "move") {
@@ -1062,7 +1195,8 @@ export const useBlueprintStore = create<BlueprintState>()((set, get) => ({
 
   async createFileCardOnBoard(payload, target) {
     const state = get();
-    if (state.activeBoardScope === target.scope && state.activeBoardId === target.id) {
+    const destBoardId = target.scope === "team" ? (target.boardId ?? target.id) : target.id;
+    if (state.activeBoardScope === target.scope && state.activeBoardId === destBoardId) {
       return { ok: false, message: "文件已经在当前看板中。" };
     }
     if (payload.originScope === "personal" && target.scope === "team" && payload.cloudSynced === false) {
@@ -1107,7 +1241,7 @@ export const useBlueprintStore = create<BlueprintState>()((set, get) => ({
         x: 160 + Math.round(Math.random() * 120),
         y: 160 + Math.round(Math.random() * 90),
         meta,
-      });
+      }, target.boardId);
       const targetName = target.name ?? (target.scope === "personal" ? "个人看板" : "团队看板");
       get().pushNotice(`已把「${payload.name}」放到「${targetName}」`, "quiet");
       return { ok: true, node: result.node, target };
@@ -1271,15 +1405,43 @@ export const useBlueprintStore = create<BlueprintState>()((set, get) => ({
     });
   },
 
+  setDraggingNodes(nodeIds) {
+    set({ draggingNodeIds: nodeIds });
+  },
+
+  async refreshMembers() {
+    const state = get();
+    if (state.localOnly || state.activeBoardScope !== "team" || !state.teamId) return;
+    try {
+      const context = await resolveTeamContext(state.teamId);
+      if (!context || get().teamId !== state.teamId) return;
+      set({ members: context.members, teamName: context.teamName });
+    } catch {
+      /* 静默刷新成员状态不打断桌面 */
+    }
+  },
+
   async refresh() {
-
-
     const state = get();
     if (!backend) return;
+    const boardId = activeTeamBoardId(state);
     try {
-      const snapshot = await backend.load(state.teamId);
-      // 拖拽中不覆盖坐标：用户的手指还在拖，别把卡拽回原位。
-      set({ nodes: snapshot.nodes, wires: snapshot.wires, conflicts: snapshot.conflicts, memberLoads: snapshot.memberLoads });
+      const snapshot = await backend.load(state.teamId, boardId);
+      const latest = get();
+      const draggingSet = new Set(latest.draggingNodeIds ?? []);
+      const mergedNodes = draggingSet.size === 0
+        ? snapshot.nodes
+        : snapshot.nodes.map((remoteNode) => {
+            if (!draggingSet.has(remoteNode.id)) return remoteNode;
+            const localNode = latest.nodes.find((n) => n.id === remoteNode.id);
+            return localNode ? { ...remoteNode, x: localNode.x, y: localNode.y } : remoteNode;
+          });
+      set({
+        nodes: mergedNodes,
+        wires: snapshot.wires,
+        conflicts: snapshot.conflicts,
+        memberLoads: snapshot.memberLoads,
+      });
     } catch (error) {
       get().pushNotice(errorMessage(error), "quiet");
     }
@@ -1358,7 +1520,7 @@ export const useBlueprintStore = create<BlueprintState>()((set, get) => ({
     }
     if (!backend) return { ok: false, code: "unknown", message: messageForRejection("unknown") };
     try {
-      const result = await backend.createWire(state.teamId, endpoints);
+      const result = await backend.createWire(state.teamId, endpoints, activeTeamBoardId(state));
       set((current) => ({
         wires: [...current.wires, result.wire],
         conflicts: result.conflicts.length > 0 ? result.conflicts : current.conflicts,
@@ -1396,10 +1558,10 @@ export const useBlueprintStore = create<BlueprintState>()((set, get) => ({
     if (nextLabel) meta.wireLabel = nextLabel;
     else delete meta.wireLabel;
     try {
-      const result = await backend.patchWire(state.teamId, wireId, meta);
+      const result = await backend.patchWire(state.teamId, wireId, meta, activeTeamBoardId(state));
       set((current) => ({ wires: current.wires.map((item) => item.id === wireId ? result.wire : item) }));
       registerUndo(async () => {
-        await backend!.patchWire(state.teamId, wireId, previousMeta);
+        await backend!.patchWire(state.teamId, wireId, previousMeta, activeTeamBoardId(get()));
         await get().refresh();
       });
       return true;
@@ -1419,10 +1581,10 @@ export const useBlueprintStore = create<BlueprintState>()((set, get) => ({
     if (nextMeta.bold) delete nextMeta.bold;
     else nextMeta.bold = true;
     try {
-      const result = await backend.patchWire(state.teamId, wireId, nextMeta);
+      const result = await backend.patchWire(state.teamId, wireId, nextMeta, activeTeamBoardId(state));
       set((current) => ({ wires: current.wires.map((item) => item.id === wireId ? result.wire : item) }));
       registerUndo(async () => {
-        await backend!.patchWire(state.teamId, wireId, previousMeta);
+        await backend!.patchWire(state.teamId, wireId, previousMeta, activeTeamBoardId(get()));
         await get().refresh();
       });
       return true;
@@ -1448,10 +1610,10 @@ export const useBlueprintStore = create<BlueprintState>()((set, get) => ({
       else delete nextMeta.wireWidth;
     }
     try {
-      const result = await backend.patchWire(state.teamId, wireId, nextMeta);
+      const result = await backend.patchWire(state.teamId, wireId, nextMeta, activeTeamBoardId(state));
       set((current) => ({ wires: current.wires.map((item) => item.id === wireId ? result.wire : item) }));
       registerUndo(async () => {
-        await backend!.patchWire(state.teamId, wireId, previousMeta);
+        await backend!.patchWire(state.teamId, wireId, previousMeta, activeTeamBoardId(get()));
         await get().refresh();
       });
       return true;
@@ -1468,7 +1630,7 @@ export const useBlueprintStore = create<BlueprintState>()((set, get) => ({
     const snapshotBefore = state.wires;
     set({ wires: state.wires.filter((item) => item.id !== wireId) });
     try {
-      const result = await backend.deleteWire(state.teamId, wireId);
+      const result = await backend.deleteWire(state.teamId, wireId, activeTeamBoardId(state));
       set((current) => ({ conflicts: result.conflicts.length > 0 ? result.conflicts : current.conflicts }));
       if (wire) {
         registerUndo(async () => {
@@ -1508,11 +1670,12 @@ export const useBlueprintStore = create<BlueprintState>()((set, get) => ({
   async createNode(input) {
     if (!backend) return null;
     try {
-      const result = await backend.createNode(get().teamId, {
+      const state = get();
+      const result = await backend.createNode(state.teamId, {
         ...input,
         summary: input.summary ? clampSummary(input.summary) : input.summary,
-        ownerName: input.ownerId ? get().members.find((member) => member.userId === input.ownerId)?.displayName ?? "队友" : "",
-      });
+        ownerName: input.ownerId ? state.members.find((member) => member.userId === input.ownerId)?.displayName ?? "队友" : "",
+      }, activeTeamBoardId(state));
       set((current) => ({
         nodes: [...current.nodes, result.node],
         selectedNodeId: result.node.id,
@@ -1542,7 +1705,7 @@ export const useBlueprintStore = create<BlueprintState>()((set, get) => ({
         ? { ...patch, meta: { ...(previousNode.meta ?? {}), ...(patch.meta ?? {}), schedUserEdited: true } }
         : patch;
     try {
-      const result = await backend.patchNode(state.teamId, nodeId, effectivePatch);
+      const result = await backend.patchNode(state.teamId, nodeId, effectivePatch, activeTeamBoardId(state));
       set((current) => ({
         nodes: current.nodes.map((node) => (node.id === nodeId ? result.node : node)),
       }));
@@ -1567,7 +1730,7 @@ export const useBlueprintStore = create<BlueprintState>()((set, get) => ({
     const node = nodeById(state.nodes, nodeId);
     const wires = state.wires.filter((wire) => wire.fromNode === nodeId || wire.toNode === nodeId);
     try {
-      const result = await backend.deleteNode(get().teamId, nodeId);
+      const result = await backend.deleteNode(state.teamId, nodeId, activeTeamBoardId(state));
       const removed = new Set(result.removedWireIds);
       set((current) => ({
         nodes: current.nodes.filter((node) => node.id !== nodeId),
@@ -1618,10 +1781,16 @@ export const useBlueprintStore = create<BlueprintState>()((set, get) => ({
   },
 
   async commitNodePosition(nodeId) {
-    const node = nodeById(get().nodes, nodeId);
+    const state = get();
+    const node = nodeById(state.nodes, nodeId);
     if (!node || !backend) return;
     try {
-      const result = await backend.patchNode(get().teamId, nodeId, { x: Math.round(node.x), y: Math.round(node.y) });
+      const result = await backend.patchNode(
+        state.teamId,
+        nodeId,
+        { x: Math.round(node.x), y: Math.round(node.y) },
+        activeTeamBoardId(state),
+      );
       set((current) => ({ nodes: current.nodes.map((item) => (item.id === nodeId ? result.node : item)) }));
     } catch {
       // 位置没落库不打断人：下次刷新会回到服务端的坐标，但拖动本身不报错。
@@ -1804,26 +1973,66 @@ export const useBlueprintStore = create<BlueprintState>()((set, get) => ({
   applyRealtime(event) {
     const state = get();
     if (!event || typeof event !== "object") return;
-    const frame = event as { type?: string; teamId?: string; conflicts?: RadarConflictDTO[]; unlockedNodeIds?: string[]; actorName?: string; fromDisplayName?: string; kind?: string; userId?: string; displayName?: string; x?: number; y?: number; mode?: "browse" | "drag" | "wire"; nodeId?: string; at?: number };
+    const frame = event as { type?: string; teamId?: string; boardId?: string; conflicts?: RadarConflictDTO[]; unlockedNodeIds?: string[]; actorName?: string; fromDisplayName?: string; kind?: string; userId?: string; displayName?: string; x?: number; y?: number; mode?: "browse" | "drag" | "wire"; nodeId?: string; nodeX?: number; nodeY?: number; at?: number };
     if (frame.type === undefined) return;
     // 只处理当前桌的帧：别的团队的推送不该打断这里。
     if (frame.teamId && state.teamId !== LOCAL_TEAM_ID && frame.teamId !== state.teamId) return;
     switch (frame.type) {
       case "blueprint_updated":
-        void state.refresh();
+        if (state.activeBoardScope === "team") {
+          void state.refreshTeamBoards?.();
+          if (!frame.boardId || frame.boardId === state.activeBoardId) {
+            void state.refresh();
+          }
+        } else {
+          void state.refresh();
+        }
         break;
       case "presence_cursor":
         if (frame.userId && frame.displayName && typeof frame.x === "number" && typeof frame.y === "number" && frame.mode) {
+          const eventBoardId = frame.boardId ?? state.teamId;
           const cursor: CollaboratorCursor = {
             userId: frame.userId,
             displayName: frame.displayName,
             x: frame.x,
             y: frame.y,
             mode: frame.mode,
+            boardId: eventBoardId,
             ...(frame.nodeId ? { nodeId: frame.nodeId } : {}),
             at: frame.at ?? Date.now(),
           };
-          set((current) => ({ collaborators: { ...current.collaborators, [cursor.userId]: cursor } }));
+          const dragNodeId = frame.mode === "drag" ? frame.nodeId : undefined;
+          const dragNodeX = frame.nodeX;
+          const dragNodeY = frame.nodeY;
+          set((current) => {
+            const draggingSet = new Set(current.draggingNodeIds ?? []);
+            const sameBoard = current.activeBoardScope === "team" && eventBoardId === current.activeBoardId;
+            const shouldMoveNode = Boolean(
+              sameBoard &&
+              dragNodeId &&
+              typeof dragNodeX === "number" &&
+              typeof dragNodeY === "number" &&
+              !draggingSet.has(dragNodeId),
+            );
+            const membersNeedOnline = current.members.some((m) => m.userId === cursor.userId && !m.online);
+            return {
+              collaborators: { ...current.collaborators, [cursor.userId]: cursor },
+              ...(membersNeedOnline
+                ? {
+                    members: current.members.map((m) =>
+                      m.userId === cursor.userId ? { ...m, online: true } : m,
+                    ),
+                  }
+                : {}),
+              ...(shouldMoveNode
+                ? {
+                    nodes: current.nodes.map((node) =>
+                      node.id === dragNodeId ? { ...node, x: dragNodeX!, y: dragNodeY! } : node,
+                    ),
+                  }
+                : {}),
+            };
+          });
           const existing = collaboratorPruneTimers.get(cursor.userId);
           if (existing) clearTimeout(existing);
           collaboratorPruneTimers.set(cursor.userId, setTimeout(() => {
@@ -1836,7 +2045,7 @@ export const useBlueprintStore = create<BlueprintState>()((set, get) => ({
                 followedUserId: current.followedUserId === cursor.userId ? null : current.followedUserId,
               };
             });
-          }, 4000));
+          }, 8000));
         }
         break;      case "radar_conflict":
         if (Array.isArray(frame.conflicts)) {

@@ -8,14 +8,19 @@ export interface UserUpdateSummary {
 }
 
 /** CHANGELOG 的最新版本号（构建期快照，等于当前应用版本）。 */
-export const CURRENT_CHANGELOG_VERSION: string = "d.420.4.219.15";
+export const CURRENT_CHANGELOG_VERSION: string = "d.422.4.219.15";
 
 /** 最近 20 个版本的用户视角摘要（用户版说明标题优先，不含 bullets/paragraphs）。 */
 export const LATEST_USER_UPDATES: UserUpdateSummary[] = [
   {
+    "version": "d.422.4.219.15",
+    "date": "2026-12-03",
+    "title": "团队约时间、云端知识库与课表作息"
+  },
+  {
     "version": "d.420.4.219.15",
     "date": "2026-12-02",
-    "title": "移除主界面采集过程浮钮"
+    "title": "开屏、截屏与主界面整理"
   },
   {
     "version": "d.420.4.218.15",
@@ -45,32 +50,32 @@ export const LATEST_USER_UPDATES: UserUpdateSummary[] = [
   {
     "version": "d.419.4.214.15",
     "date": "2026-11-29",
-    "title": "架构清理与轻量化"
+    "title": "更轻、更快的整理版"
   },
   {
     "version": "d.419.4.213.15",
     "date": "2026-11-29",
-    "title": "轻量化模型接入、知识库与交互动效"
+    "title": "更轻的 API 接入与更顺手的画桌"
   },
   {
     "version": "d.419.4.212.15",
     "date": "2026-11-29",
-    "title": "文件清晰度、拖拽与待办联动"
+    "title": "文件更清晰，拖拽更顺手"
   },
   {
     "version": "d.419.4.211.15",
     "date": "2026-11-29",
-    "title": "PPT 完整画面预览与云端部署"
+    "title": "PPT 完整画面预览"
   },
   {
     "version": "d.419.4.210.15",
     "date": "2026-11-29",
-    "title": "文件袋协作、连线编辑与全量交互动效升级"
+    "title": "文件袋、PDF 与交互动效升级"
   },
   {
     "version": "d.419.4.209.15",
     "date": "2026-11-29",
-    "title": "开屏动画高分屏清晰化"
+    "title": "开屏动画更清晰"
   },
   {
     "version": "d.419.4.208.15",
@@ -80,7 +85,7 @@ export const LATEST_USER_UPDATES: UserUpdateSummary[] = [
   {
     "version": "d.419.4.207.15",
     "date": "2026-11-28",
-    "title": "待办浮窗、抽屉同步与文件拖入"
+    "title": "待办浮窗与文件拖入"
   },
   {
     "version": "d.419.4.206.15",
@@ -90,26 +95,21 @@ export const LATEST_USER_UPDATES: UserUpdateSummary[] = [
   {
     "version": "d.419.4.205.15",
     "date": "2026-11-28",
-    "title": "便签动效、待办色点与可缩放照片"
+    "title": "待办色点、可缩放照片"
   },
   {
     "version": "d.418.4.202.15",
     "date": "2026-11-28",
-    "title": "胶囊、模型、便签与服务器协同收口"
+    "title": "胶囊更顺手，便签真的能贴上去"
   },
   {
     "version": "d.418.4.201.15",
     "date": "2026-11-28",
-    "title": "全仓库代码梳理与文档入口重建"
+    "title": "文档和入口更清楚了"
   },
   {
     "version": "d.418.4.200.15",
     "date": "2026-11-26",
-    "title": "登录页重构：蓝图插线入桌与一镜到底转场"
-  },
-  {
-    "version": "d.417.4.200.15",
-    "date": "2026-11-26",
-    "title": "按审计文档全量修复开箱、开屏、主界面与工作区"
+    "title": "登录变成一次插线入桌"
   }
 ];

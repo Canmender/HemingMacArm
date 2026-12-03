@@ -25,6 +25,7 @@ const HAS_SPLASH_WORKBENCH =
   repoExists("splash-pipa-workbench/scripts/build_preview.py") &&
   repoExists("splash-pipa-workbench/preview/splash-combined.html");
 
+
 // Shard 6（跨栈视觉）的第一批守卫：桌面端「随手问」浮窗是自包含 HTML，
 // 不能 import 主 Web 的令牌模块，所以这里直接读文件断言（UPG-DESK-BADGE-001 / DESK-MOTION-001）。
 function quickAskHtml(): string {

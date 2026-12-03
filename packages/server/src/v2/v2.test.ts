@@ -115,6 +115,12 @@ describe("2.0 HTTP 契约", () => {
     const list = await request(app).get("/api/friends").set(auth(owner.token));
     expect(list.body.friends).toHaveLength(1);
     expect(list.body.friends[0].userId).toBe(member.userId);
+
+    // 同意后双方待处理列表中都应自动消失
+    const afterOwner = await request(app).get("/api/friends/requests").set(auth(owner.token));
+    const afterMember = await request(app).get("/api/friends/requests").set(auth(member.token));
+    expect(afterOwner.body.outgoing).toHaveLength(0);
+    expect(afterMember.body.incoming).toHaveLength(0);
   });
 
   it("好友搜索排除自己并返回关系态", async () => {
@@ -335,6 +341,139 @@ describe("2.0 看板快照时光轴", () => {
       .get(`/api/teams/${teamId}/blueprint`)
       .set(auth(owner.token));
     expect(blueprint.body.nodes.some((item: { id: string }) => item.id === a.id)).toBe(true);
+  });
+
+  it("团队内支持多看板创建、隔离节点、重命名与删除", async () => {
+    const { app, teamId, owner } = await setup();
+    const initial = await request(app).get(`/api/teams/${teamId}/boards`).set(auth(owner.token));
+    expect(initial.status).toBe(200);
+    expect(initial.body.boards).toHaveLength(1);
+    expect(initial.body.boards[0].isDefault).toBe(true);
+
+    const created = await request(app).post(`/api/teams/${teamId}/boards`).set(auth(owner.token))
+      .send({ name: "需求池 Backlog" });
+    expect(created.status).toBe(201);
+    const subId = created.body.board.id as string;
+
+    const mainRes = await request(app).post(`/api/teams/${teamId}/blueprint/nodes`)
+      .set(auth(owner.token)).send({ kind: "work", title: "主画布卡", x: 10, y: 10 });
+    expect(mainRes.status).toBe(201);
+    const mainNode = mainRes.body.node as { id: string };
+    const subRes = await request(app).post(`/api/teams/${teamId}/blueprint/nodes?boardId=${encodeURIComponent(subId)}`)
+      .set(auth(owner.token)).send({ kind: "work", title: "需求池卡", x: 50, y: 50 });
+    expect(subRes.status).toBe(201);
+
+    const mainBp = await request(app).get(`/api/teams/${teamId}/blueprint`).set(auth(owner.token));
+    const subBp = await request(app).get(`/api/teams/${teamId}/blueprint?boardId=${encodeURIComponent(subId)}`).set(auth(owner.token));
+    expect(mainBp.body.nodes.some((n: { id: string }) => n.id === mainNode.id)).toBe(true);
+    expect(mainBp.body.nodes.some((n: { id: string }) => n.id === subRes.body.node.id)).toBe(false);
+    expect(subBp.body.nodes.some((n: { id: string }) => n.id === subRes.body.node.id)).toBe(true);
+    expect(subBp.body.nodes.some((n: { id: string }) => n.id === mainNode.id)).toBe(false);
+
+    const renamed = await request(app).patch(`/api/teams/${teamId}/boards/${subId}`).set(auth(owner.token))
+      .send({ name: "迭代 Sprint 1" });
+    expect(renamed.status).toBe(200);
+    expect(renamed.body.board.name).toBe("迭代 Sprint 1");
+
+    const delDefault = await request(app).delete(`/api/teams/${teamId}/boards/${teamId}`).set(auth(owner.token));
+    expect(delDefault.status).toBe(400);
+
+    const delSub = await request(app).delete(`/api/teams/${teamId}/boards/${subId}`).set(auth(owner.token));
+    expect(delSub.status).toBe(200);
+  });
+
+  it("团队时间协调：多位成员并发上传脱敏忙碌时段并实时计算全员空闲时间", async () => {
+    const { app, teamId, owner, member } = await setup();
+    const tzOffsetMin = -480; // UTC+8
+    const dateKey = "2026-12-03";
+    // 2026-12-03 08:00..22:00 UTC+8
+    const t = (h: number, m = 0) => Date.UTC(2026, 11, 3, h, m, 0, 0) + tzOffsetMin * 60_000;
+
+    // 两位成员同时并发上传各自忙碌时段（不含任何日程标题/正文）
+    const [rOwner, rMember] = await Promise.all([
+      request(app)
+        .put("/api/schedule/busy")
+        .set(auth(owner.token))
+        .send({
+          revision: 2,
+          tzOffsetMin,
+          intervals: [
+            { startMs: t(9, 0), endMs: t(10, 30) },
+            { startMs: t(10, 0), endMs: t(11, 0) }, // 重叠段应自动合并为 09:00-11:00
+            { startMs: t(14, 0), endMs: t(15, 0) },
+          ],
+        }),
+      request(app)
+        .put("/api/schedule/busy")
+        .set(auth(member.token))
+        .send({
+          revision: 1,
+          tzOffsetMin,
+          intervals: [
+            { startMs: t(10, 30), endMs: t(12, 0) },
+            { startMs: t(16, 0), endMs: t(17, 30) },
+          ],
+        }),
+    ]);
+
+    expect(rOwner.status).toBe(200);
+    expect(rOwner.body.accepted).toBe(true);
+    expect(rMember.status).toBe(200);
+    expect(rMember.body.accepted).toBe(true);
+
+    // 乱序旧 revision 请求应被拦截，不覆盖较新状态
+    const stale = await request(app)
+      .put("/api/schedule/busy")
+      .set(auth(owner.token))
+      .send({ revision: 1, tzOffsetMin, intervals: [] });
+    expect(stale.status).toBe(200);
+    expect(stale.body.accepted).toBe(false);
+
+    // 查询全员空闲时段：
+    // 忙碌并集：09:00-12:00, 14:00-15:00, 16:00-17:30
+    // 全员空闲（>= 30m）：08:00-09:00 (60m), 12:00-14:00 (120m), 15:00-16:00 (60m), 17:30-22:00 (270m)
+    const avail = await request(app)
+      .get(`/api/teams/${teamId}/availability?date=${dateKey}&days=1&tzOffsetMin=${tzOffsetMin}`)
+      .set(auth(owner.token));
+    expect(avail.status).toBe(200);
+    expect(avail.body.memberCount).toBe(2);
+    expect(avail.body.syncedMemberCount).toBe(2);
+    expect(avail.body.members).toHaveLength(2);
+    const day = avail.body.days[0];
+    expect(day.dateKey).toBe(dateKey);
+    expect(day.dayFreeMemberIds).toHaveLength(2);
+    // 验证分段明细精确区分 09:00-10:30（member 空闲）与 11:00-12:00（owner 空闲）
+    const seg0900 = day.segments.find((s: { startMs: number; endMs: number }) => s.startMs === t(9, 0) && s.endMs === t(10, 30));
+    const seg1030 = day.segments.find((s: { startMs: number; endMs: number }) => s.startMs === t(10, 30) && s.endMs === t(11, 0));
+    const seg1100 = day.segments.find((s: { startMs: number; endMs: number }) => s.startMs === t(11, 0) && s.endMs === t(12, 0));
+    expect(seg0900?.freeCount).toBe(1);
+    expect(seg0900?.freeMemberIds).toHaveLength(1);
+    expect(seg1030?.freeCount).toBe(0);
+    expect(seg1030?.freeMemberIds).toEqual([]);
+    expect(seg1100?.freeCount).toBe(1);
+    expect(seg1100?.freeMemberIds).toHaveLength(1);
+    expect(seg1100?.freeMemberIds?.[0]).not.toBe(seg0900?.freeMemberIds?.[0]);
+    expect(day.allFreeSlots).toEqual([
+      { startMs: t(8, 0), endMs: t(9, 0), durationMin: 60 },
+      { startMs: t(12, 0), endMs: t(14, 0), durationMin: 120 },
+      { startMs: t(15, 0), endMs: t(16, 0), durationMin: 60 },
+      { startMs: t(17, 30), endMs: t(22, 0), durationMin: 270 },
+    ]);
+
+    // 同一成员如果还属于另一个独立团队（仅 owner 自己），第二个团队有自己独立的空闲时间表
+    const teamBRes = await request(app).post("/api/teams").set(auth(owner.token)).send({ name: "独立二队" });
+    expect(teamBRes.status).toBe(201);
+    const teamBId = teamBRes.body.team.id as string;
+    const availB = await request(app)
+      .get(`/api/teams/${teamBId}/availability?date=${dateKey}&days=1&tzOffsetMin=${tzOffsetMin}`)
+      .set(auth(owner.token));
+    expect(availB.status).toBe(200);
+    expect(availB.body.memberCount).toBe(1);
+    expect(availB.body.days[0].allFreeSlots).toEqual([
+      { startMs: t(8, 0), endMs: t(9, 0), durationMin: 60 },
+      { startMs: t(11, 0), endMs: t(14, 0), durationMin: 180 },
+      { startMs: t(15, 0), endMs: t(22, 0), durationMin: 420 },
+    ]);
   });
 });
 

@@ -20,6 +20,7 @@ import { friendsApi } from "../../../lib/v2Api.js";
 import type { FriendDTO, FriendRequestDTO, UserBriefDTO } from "../../../lib/v2Contract.js";
 import { useBlueprintStore } from "../../../store/blueprint.js";
 import { useAuthStore } from "../../../store/auth.js";
+import { useSocialStore } from "../../../store/social.js";
 import { teamRoleText } from "../../../lib/team/roles.js";
 import { ModalFrame } from "./ModalFrame.js";
 import { shortError } from "./errors.js";
@@ -117,6 +118,8 @@ export function TeamAndFriendsModal({ onClose, teamId, onSelectTeam }: TeamAndFr
       setTeamName("");
       setTeamGoal("");
       setTeamsReloadKey((key) => key + 1);
+      useSocialStore.getState().setLocalSnapshot(snapshot);
+      void useSocialStore.getState().refreshAll();
       setNotice({ tone: "ok", text: `团队「${snapshot.team.name}」建好了，可以回桌面开始画了。` });
       onSelectTeam?.(snapshot.team);
     } catch (error) {
@@ -156,8 +159,8 @@ export function TeamAndFriendsModal({ onClose, teamId, onSelectTeam }: TeamAndFr
     try {
       const result = await friendsApi.requests();
       if (!mountedRef.current) return;
-      setIncoming(result.incoming);
-      setOutgoing(result.outgoing);
+      setIncoming(result.incoming.filter((item) => item.status === "pending"));
+      setOutgoing(result.outgoing.filter((item) => item.status === "pending"));
       setRequestsError("");
       setRequestsState("ready");
     } catch (error) {
@@ -170,6 +173,16 @@ export function TeamAndFriendsModal({ onClose, teamId, onSelectTeam }: TeamAndFr
   useEffect(() => {
     void refreshFriends();
     void refreshRequests();
+  }, [refreshFriends, refreshRequests]);
+
+  useEffect(() => {
+    const onSocialUpdated = () => {
+      void refreshFriends();
+      void refreshRequests();
+      setTeamsReloadKey((key) => key + 1);
+    };
+    window.addEventListener("heming:social-updated", onSocialUpdated);
+    return () => window.removeEventListener("heming:social-updated", onSocialUpdated);
   }, [refreshFriends, refreshRequests]);
 
   /* 搜索：回车立刻搜，停手 250ms 再搜；旧请求的回包按序号丢弃。 */
@@ -250,15 +263,23 @@ export function TeamAndFriendsModal({ onClose, teamId, onSelectTeam }: TeamAndFr
     }
   };
 
-  /* 邀请入队：优先邀请进当前团队；没有团队身份时按钮禁用并说明原因。 */
+  /* 邀请入队：明确声明目标团队；若拥有多个团队则可切换目标团队，已是成员则标明「已在队中」。 */
   const currentTeam = teams.find((team) => team.id === activeTeamId) ?? null;
-  const inviteTarget = currentTeam ?? teams[0] ?? null;
+  const ownedTeams = teams.filter((team) => Boolean(currentUserId && team.ownerId === currentUserId));
+  const [selectedInviteTeamId, setSelectedInviteTeamId] = useState<string>("");
+  useEffect(() => {
+    if (selectedInviteTeamId && ownedTeams.some((team) => team.id === selectedInviteTeamId)) return;
+    const preferred = (currentTeam && currentTeam.ownerId === currentUserId ? currentTeam : ownedTeams[0]) ?? currentTeam ?? teams[0];
+    if (preferred) setSelectedInviteTeamId(preferred.id);
+  }, [currentTeam, currentUserId, ownedTeams, selectedInviteTeamId, teams]);
+
+  const inviteTarget = teams.find((team) => team.id === selectedInviteTeamId) ?? currentTeam ?? teams[0] ?? null;
   const currentSnapshot = currentTeam ? teamSnapshots[currentTeam.id] : undefined;
   const currentMembership = currentSnapshot?.members.find((member) => member.user.id === currentUserId);
   const canManageMembers = Boolean(currentTeam && currentUserId && currentTeam.ownerId === currentUserId);
   const inviteTargetSnapshot = inviteTarget ? teamSnapshots[inviteTarget.id] : undefined;
   const canManageInviteTarget = Boolean(
-    inviteTarget && currentUserId && inviteTargetSnapshot?.team.ownerId === currentUserId,
+    inviteTarget && currentUserId && (inviteTargetSnapshot?.team.ownerId ?? inviteTarget.ownerId) === currentUserId,
   );
   const [invitingId, setInvitingId] = useState<string | null>(null);
   const [roleUpdatingId, setRoleUpdatingId] = useState<string | null>(null);
@@ -271,6 +292,7 @@ export function TeamAndFriendsModal({ onClose, teamId, onSelectTeam }: TeamAndFr
       if (!mountedRef.current) return;
       setTeamSnapshots((prev) => ({ ...prev, [currentTeam.id]: snapshot }));
       setMemberCounts((prev) => ({ ...prev, [currentTeam.id]: snapshot.members.length }));
+      useSocialStore.getState().setLocalSnapshot(snapshot);
       const member = snapshot.members.find((item) => item.user.id === userId);
       setNotice({
         tone: "ok",
@@ -291,7 +313,12 @@ export function TeamAndFriendsModal({ onClose, teamId, onSelectTeam }: TeamAndFr
       await friendsApi.inviteToTeam(inviteTarget.id, friend.userId);
       if (!mountedRef.current) return;
       setNotice({ tone: "ok", text: `已邀请 ${friend.displayName} 加入 ${inviteTarget.name}。` });
+      setTeamsReloadKey((key) => key + 1);
       await refreshFriends();
+      void useSocialStore.getState().refreshAll();
+      if (inviteTarget.id === useBlueprintStore.getState().teamId) {
+        void useBlueprintStore.getState().refreshMembers?.();
+      }
     } catch (error) {
       if (!mountedRef.current) return;
       setNotice({ tone: "error", text: shortError(error, `没能邀请 ${friend.displayName}，稍后再试。`) });
@@ -312,6 +339,7 @@ export function TeamAndFriendsModal({ onClose, teamId, onSelectTeam }: TeamAndFr
       setConfirmRemoveId(null);
       setNotice({ tone: "ok", text: `已把 ${friend.displayName} 从好友里去掉。` });
       await Promise.all([refreshFriends(), refreshRequests()]);
+      void useSocialStore.getState().refreshFriendsAndRequests();
     } catch (error) {
       if (!mountedRef.current) return;
       setNotice({ tone: "error", text: shortError(error, "没删掉，稍后再试。") });
@@ -327,11 +355,17 @@ export function TeamAndFriendsModal({ onClose, teamId, onSelectTeam }: TeamAndFr
     try {
       await friendsApi.review(request.id, decision);
       if (!mountedRef.current) return;
+      // 立即从待处理列表移除，避免刷新空档残留旧申请
+      setIncoming((prev) => prev.filter((item) => item.id !== request.id));
+      if (decision === "accept") {
+        setOutgoing((prev) => prev.filter((item) => item.toUserId !== request.fromUserId));
+      }
       setNotice({
         tone: "ok",
         text: decision === "accept" ? `已同意 ${request.fromDisplayName} 的好友申请。` : `已拒绝 ${request.fromDisplayName} 的申请。`,
       });
       await Promise.all(decision === "accept" ? [refreshRequests(), refreshFriends()] : [refreshRequests()]);
+      void useSocialStore.getState().refreshFriendsAndRequests();
     } catch (error) {
       if (!mountedRef.current) return;
       setNotice({ tone: "error", text: shortError(error, "这项申请没处理成功，稍后再试。") });
@@ -611,6 +645,29 @@ export function TeamAndFriendsModal({ onClose, teamId, onSelectTeam }: TeamAndFr
 
         <div className="vm-section__head">
           <h4 className="vm-section__title">好友列表</h4>
+          {inviteTarget ? (
+            ownedTeams.length > 1 ? (
+              <label className="vm-inline" style={{ marginLeft: "auto", gap: 6, alignItems: "center" }}>
+                <span className="vm-meta">邀请入队目标：</span>
+                <select
+                  className="vm-input vm-role-select"
+                  aria-label="选择邀请加入的目标团队"
+                  value={inviteTarget.id}
+                  onChange={(event) => setSelectedInviteTeamId(event.target.value)}
+                >
+                  {ownedTeams.map((team) => (
+                    <option key={team.id} value={team.id}>
+                      {team.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : (
+              <span className="vm-section__hint" style={{ marginLeft: "auto" }}>
+                {canInvite ? `邀请目标：「${inviteTarget.name}」` : `当前团队「${inviteTarget.name}」· 仅所有者可邀请`}
+              </span>
+            )
+          ) : null}
         </div>
 
         {friendsState === "loading" ? <p className="vm-empty">正在读好友列表…</p> : null}
@@ -636,66 +693,89 @@ export function TeamAndFriendsModal({ onClose, teamId, onSelectTeam }: TeamAndFr
         ) : null}
 
         <ul className="vm-list" aria-label="好友列表">
-          {sortedFriends.map((friend) => (
-            <li key={friend.userId} className="vm-row">
-              <span className="vm-row__main">
-                <span className="vm-name">
-                  <span
-                    className={`vm-dot${friend.online ? " vm-dot--online" : ""}`}
-                    aria-label={friend.online ? "在线" : "离线"}
-                    role="img"
-                  />
-                  {friend.displayName || friend.username}
+          {sortedFriends.map((friend) => {
+            const alreadyInTarget = Boolean(
+              inviteTargetSnapshot?.members.some((member) => member.user.id === friend.userId),
+            );
+            const targetName = inviteTarget?.name ?? "团队";
+            const inviteButtonLabel = invitingId === friend.userId
+              ? "正在邀请…"
+              : alreadyInTarget
+                ? `已在「${targetName}」`
+                : inviteTarget
+                  ? `邀入「${targetName}」`
+                  : "邀请入队";
+            return (
+              <li key={friend.userId} className="vm-row">
+                <span className="vm-row__main">
+                  <span className="vm-name">
+                    <span
+                      className={`vm-dot${friend.online ? " vm-dot--online" : ""}`}
+                      aria-label={friend.online ? "在线" : "离线"}
+                      role="img"
+                    />
+                    {friend.displayName || friend.username}
+                  </span>
+                  <span className="vm-meta">
+                    @{friend.username}
+                    {friend.sharedTeamCount > 0 ? ` · 同队 ${friend.sharedTeamCount} 个` : ""}
+                    {friend.online ? " · 在线" : " · 离线"}
+                  </span>
                 </span>
-                <span className="vm-meta">
-                  @{friend.username}
-                  {friend.sharedTeamCount > 0 ? ` · 同队 ${friend.sharedTeamCount} 个` : ""}
-                  {friend.online ? " · 在线" : " · 离线"}
-                </span>
-              </span>
-              {confirmRemoveId === friend.userId ? (
-                <span className="vm-inline">
-                  <button
-                    type="button"
-                    className="vm-btn vm-btn--small vm-btn--danger"
-                    onClick={() => void removeFriend(friend)}
-                    disabled={removingId === friend.userId}
-                    aria-label={`确认删除好友 ${friend.displayName || friend.username}`}
-                  >
-                    {removingId === friend.userId ? "正在删…" : "确认删除"}
-                  </button>
-                  <button
-                    type="button"
-                    className="vm-btn vm-btn--small vm-btn--ghost"
-                    onClick={() => setConfirmRemoveId(null)}
-                  >
-                    取消
-                  </button>
-                </span>
-              ) : (
-                <span className="vm-inline">
-                  <button
-                    type="button"
-                    className="vm-btn vm-btn--small"
-                    onClick={() => void inviteFriend(friend)}
-                    disabled={!canInvite || invitingId === friend.userId}
-                    aria-label={`邀请 ${friend.displayName || friend.username} 加入团队`}
-                    title={canInvite ? undefined : "只有团队所有者可以把好友邀请进团队"}
-                  >
-                    {invitingId === friend.userId ? "正在邀请…" : "邀请入队"}
-                  </button>
-                  <button
-                    type="button"
-                    className="vm-btn vm-btn--small vm-btn--ghost"
-                    onClick={() => setConfirmRemoveId(friend.userId)}
-                    aria-label={`删除好友 ${friend.displayName || friend.username}`}
-                  >
-                    删除
-                  </button>
-                </span>
-              )}
-            </li>
-          ))}
+                {confirmRemoveId === friend.userId ? (
+                  <span className="vm-inline">
+                    <button
+                      type="button"
+                      className="vm-btn vm-btn--small vm-btn--danger"
+                      onClick={() => void removeFriend(friend)}
+                      disabled={removingId === friend.userId}
+                      aria-label={`确认删除好友 ${friend.displayName || friend.username}`}
+                    >
+                      {removingId === friend.userId ? "正在删…" : "确认删除"}
+                    </button>
+                    <button
+                      type="button"
+                      className="vm-btn vm-btn--small vm-btn--ghost"
+                      onClick={() => setConfirmRemoveId(null)}
+                    >
+                      取消
+                    </button>
+                  </span>
+                ) : (
+                  <span className="vm-inline">
+                    <button
+                      type="button"
+                      className="vm-btn vm-btn--small"
+                      onClick={() => void inviteFriend(friend)}
+                      disabled={!canInvite || alreadyInTarget || invitingId === friend.userId}
+                      aria-label={
+                        alreadyInTarget
+                          ? `${friend.displayName || friend.username} 已在 ${targetName}`
+                          : `邀请 ${friend.displayName || friend.username} 加入 ${targetName}`
+                      }
+                      title={
+                        alreadyInTarget
+                          ? `该好友已经是「${targetName}」成员`
+                          : canInvite
+                            ? `将 ${friend.displayName || friend.username} 邀请加入「${targetName}」`
+                            : "只有团队所有者可以把好友邀请进团队"
+                      }
+                    >
+                      {inviteButtonLabel}
+                    </button>
+                    <button
+                      type="button"
+                      className="vm-btn vm-btn--small vm-btn--ghost"
+                      onClick={() => setConfirmRemoveId(friend.userId)}
+                      aria-label={`删除好友 ${friend.displayName || friend.username}`}
+                    >
+                      删除
+                    </button>
+                  </span>
+                )}
+              </li>
+            );
+          })}
         </ul>
       </section>
 
@@ -705,6 +785,13 @@ export function TeamAndFriendsModal({ onClose, teamId, onSelectTeam }: TeamAndFr
           <h3 id="vm-requests-heading" className="vm-section__title">
             待处理
           </h3>
+          {incoming.length + outgoing.length > 0 ? (
+            <span className="vm-section__hint">
+              {incoming.length > 0 ? `收到 ${incoming.length} 条待确认` : ""}
+              {incoming.length > 0 && outgoing.length > 0 ? " · " : ""}
+              {outgoing.length > 0 ? `已递出 ${outgoing.length} 条等对方回应` : ""}
+            </span>
+          ) : null}
         </div>
 
         {requestsState === "loading" ? <p className="vm-empty">正在读好友申请…</p> : null}

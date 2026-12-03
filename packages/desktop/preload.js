@@ -622,6 +622,19 @@ contextBridge.exposeInMainWorld("__heming_island", Object.freeze({
   getPreferences: () => ipcRenderer.invoke("island:get-preferences"),
 }));
 
+// ── 教务系统课表浏览器桥 ───────────────────────────────────────────────────
+contextBridge.exposeInMainWorld("__heming_timetable", Object.freeze({
+  openBrowser: (payload) => ipcRenderer.invoke("timetable:open-browser", payload),
+  capture: () => ipcRenderer.invoke("timetable:capture"),
+  closeBrowser: () => ipcRenderer.invoke("timetable:close-browser"),
+  onExtracted: (callback) => {
+    if (typeof callback !== "function") return () => {};
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on("timetable:extracted", listener);
+    return () => ipcRenderer.removeListener("timetable:extracted", listener);
+  },
+}));
+
 // App Nap 防护桥：渲染层在长任务/中继期间 acquire，结束时 release。
 // 非 macOS 主进程收到消息也是空操作，所以 web 端无需判断平台。
 contextBridge.exposeInMainWorld("__heming_power", Object.freeze({

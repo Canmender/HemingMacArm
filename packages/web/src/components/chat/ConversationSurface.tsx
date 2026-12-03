@@ -142,6 +142,11 @@ import { combineToolBridges } from "../../lib/agentRuntime/toolBridge.js";
 import { connectWs, type WsHandle } from "../../lib/ws.js";
 import { registerChatSocket } from "../../lib/chatSocketPresence.js";
 import {
+  relayInboundVersion,
+  subscribeRelayInbound,
+  takeRelayInbound,
+} from "../../lib/relayBridge.js";
+import {
   VideoIcon,
   ChevronIcon,
   MenuIcon,
@@ -709,6 +714,8 @@ export function ConversationSurface({
   const [watchedJobs, setWatchedJobs] = useState<WatchedJob[]>([]);
   const jobWatchRef = useRef<AbortController | null>(null);
   const jobMetaRef = useRef<{ agentId: string; name: string; taskId?: string } | null>(null);
+  /** 手机入站明文消息的幂等集合：同一条 message_new 只触发一次 agent 接力。 */
+  const relayHandledRef = useRef<Set<string>>(new Set());
   /**
    * 计划模式（d.173）：本轮只读、先出方案。
    *
@@ -3283,6 +3290,30 @@ export function ConversationSurface({
             useChatStore.getState().recordTranscript(convId, e.message.id, finishedTranscript);
           }
           appendMessage(withTranscript(e.message, finishedTranscript));
+          /**
+           * 手机 ↔ 电脑接力：手机发的明文消息会由服务端广播成 message_new。
+           * 桌面本机自发消息也有回声，必须按 senderId 排除；历史消息不走这里，
+           * 因此加载历史不会误触发。回复走 startRun 的 plainOutput，手机才读得到正文。
+           */
+          const inbound = e.message;
+          const inboundText = (inbound.payload as MessagePayload | undefined)?.text?.trim() ?? "";
+          if (
+            inbound.senderType === "user" &&
+            inbound.senderId !== me?.id &&
+            inbound.enc !== "e2e" &&
+            inboundText.length > 0 &&
+            !relayHandledRef.current.has(inbound.id) &&
+            !(runsRef.current[convId]?.size)
+          ) {
+            relayHandledRef.current.add(inbound.id);
+            if (relayHandledRef.current.size > 500) {
+              relayHandledRef.current = new Set([...relayHandledRef.current].slice(-200));
+            }
+            const relayMentions = conv?.agent
+              ? [{ agentId: conv.agent.id, name: conv.agent.name }]
+              : [{ agentId: SYSTEM_AGENT_ID, name: SYSTEM_AGENT.name }];
+            startRun(relayMentions, inboundText, undefined, undefined, undefined, true);
+          }
         } else if (e.type === "error") {
           console.warn(`[${e.code}] ${e.message}`);
         }
@@ -3362,6 +3393,28 @@ export function ConversationSurface({
       }
     };
   }, [convId, appendMessage, guestMode]);
+
+  /**
+   * 手机 ↔ 电脑接力：会话浮层没打开时，App 常驻 WS 收到手机明文消息后经
+   * relayBridge 暂存并打开本浮层。组件挂载/切会话后在这里取走，触发一次
+   * 明文回复（plainOutput）——手机未实现 E2E，chunk/finish 必须发明文。
+   * 浮层已打开时走上面 onEvent 的分支，全局桥不会插手，不会重复触发。
+   */
+  const relayTick = useSyncExternalStore(
+    subscribeRelayInbound,
+    relayInboundVersion,
+    relayInboundVersion,
+  );
+  useEffect(() => {
+    if (guestMode) return;
+    const inbound = takeRelayInbound(convId);
+    if (!inbound || relayHandledRef.current.has(inbound.id)) return;
+    relayHandledRef.current.add(inbound.id);
+    const relayMentions = conv?.agent
+      ? [{ agentId: conv.agent.id, name: conv.agent.name }]
+      : [{ agentId: SYSTEM_AGENT_ID, name: SYSTEM_AGENT.name }];
+    startRun(relayMentions, inbound.text, undefined, undefined, undefined, true);
+  }, [convId, relayTick, guestMode, conv, startRun]);
 
   /**
    * A3 滚动贴底跟随：贴底时才跟着新消息与流式文本走；用户上滑后不再强行拽底，

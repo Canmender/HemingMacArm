@@ -369,3 +369,61 @@ export const V2_ERROR_CODES = [
   "unauthorized", "forbidden", "not_found", "invalid_body", "dependency_cycle",
   "pin_type_mismatch", "nudge_cooldown", "idempotency_conflict", "contract_violation",
 ] as const;
+
+/* ── 团队时间协调（脱敏忙碌时段 → 云端全员空闲计算） ── */
+
+export const BusyIntervalSchema = z.object({
+  startMs: z.number().int().nonnegative(),
+  endMs: z.number().int().nonnegative(),
+}).strict().refine((v) => v.endMs > v.startMs, { message: "endMs must be greater than startMs" });
+export type BusyIntervalDTO = z.infer<typeof BusyIntervalSchema>;
+
+export const PutScheduleBusyBodySchema = z.object({
+  revision: z.number().int().min(0),
+  tzOffsetMin: z.number().int().min(-840).max(840).default(0),
+  intervals: z.array(BusyIntervalSchema).max(2000),
+}).strict();
+export type PutScheduleBusyBody = z.infer<typeof PutScheduleBusyBodySchema>;
+
+export const TeamAvailabilitySlotSchema = z.object({
+  startMs: z.number().int(),
+  endMs: z.number().int(),
+  durationMin: z.number().int().min(1),
+}).strict();
+export type TeamAvailabilitySlotDTO = z.infer<typeof TeamAvailabilitySlotSchema>;
+
+export const TeamAvailabilitySegmentSchema = z.object({
+  startMs: z.number().int(),
+  endMs: z.number().int(),
+  busyCount: z.number().int().min(0),
+  freeCount: z.number().int().min(0),
+  freeMemberIds: z.array(z.string()).optional(),
+}).strict();
+export type TeamAvailabilitySegmentDTO = z.infer<typeof TeamAvailabilitySegmentSchema>;
+
+export const TeamAvailabilityMemberSchema = z.object({
+  userId: z.string(),
+  displayName: z.string(),
+}).strict();
+export type TeamAvailabilityMemberDTO = z.infer<typeof TeamAvailabilityMemberSchema>;
+
+export const TeamAvailabilityDaySchema = z.object({
+  dateKey: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  dayStartMs: z.number().int(),
+  dayEndMs: z.number().int(),
+  allFreeSlots: z.array(TeamAvailabilitySlotSchema),
+  segments: z.array(TeamAvailabilitySegmentSchema),
+  dayFreeMemberIds: z.array(z.string()).optional(),
+}).strict();
+export type TeamAvailabilityDayDTO = z.infer<typeof TeamAvailabilityDaySchema>;
+
+export const TeamAvailabilitySnapshotSchema = z.object({
+  teamId: z.string(),
+  memberCount: z.number().int().min(0),
+  syncedMemberCount: z.number().int().min(0),
+  computedAt: z.string(),
+  version: z.number().int().min(0),
+  members: z.array(TeamAvailabilityMemberSchema).optional(),
+  days: z.array(TeamAvailabilityDaySchema),
+}).strict();
+export type TeamAvailabilitySnapshotDTO = z.infer<typeof TeamAvailabilitySnapshotSchema>;

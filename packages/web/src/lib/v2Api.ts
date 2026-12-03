@@ -31,6 +31,8 @@ import {
   type OverloadWarningDTO,
   type PatchNodeInput,
   type RadarConflictDTO,
+  type TeamBoardDTO,
+  type TeamAvailabilitySnapshotDTO,
   type TeamConventionDTO,
   type TeamMemberDTO,
   type WireEndpoints,
@@ -113,27 +115,82 @@ export async function restoreBoardSnapshot(teamId: string, snapshotId: string): 
     method: "POST",
   });
 }
+export async function fetchTeamBoards(teamId: string): Promise<TeamBoardDTO[]> {
+  const payload = await api<{ boards: TeamBoardDTO[] }>(`/api/teams/${encodeURIComponent(teamId)}/boards`);
+  return payload.boards;
+}
+
+export async function createTeamBoard(teamId: string, name: string): Promise<TeamBoardDTO> {
+  const payload = await api<{ board: TeamBoardDTO }>(`/api/teams/${encodeURIComponent(teamId)}/boards`, {
+    method: "POST",
+    body: JSON.stringify({ name }),
+  });
+  return payload.board;
+}
+
+export async function renameTeamBoard(teamId: string, boardId: string, name: string): Promise<TeamBoardDTO> {
+  const payload = await api<{ board: TeamBoardDTO }>(
+    `/api/teams/${encodeURIComponent(teamId)}/boards/${encodeURIComponent(boardId)}`,
+    { method: "PATCH", body: JSON.stringify({ name }) },
+  );
+  return payload.board;
+}
+
+export async function deleteTeamBoard(teamId: string, boardId: string): Promise<void> {
+  await api<{ ok: true }>(`/api/teams/${encodeURIComponent(teamId)}/boards/${encodeURIComponent(boardId)}`, {
+    method: "DELETE",
+  });
+}
+
 /** 实时队友光标：80ms 节流由调用方控制，服务端只做团队广播、不落库。 */
 export async function sendTeamPresence(
   teamId: string,
-  input: { x: number; y: number; mode: "browse" | "drag" | "wire"; nodeId?: string },
+  input: { x: number; y: number; mode: "browse" | "drag" | "wire"; boardId?: string; nodeId?: string; nodeX?: number; nodeY?: number },
 ): Promise<void> {
   await api<void>(`/api/teams/${encodeURIComponent(teamId)}/presence`, {
     method: "POST",
     body: JSON.stringify(input),
   });
 }
+
+/** 隐私脱敏上传本人忙碌时间段（不含任何日程标题/正文），触发云端实时重算。 */
+export async function syncMyBusySchedule(input: {
+  revision: number;
+  tzOffsetMin: number;
+  intervals: Array<{ startMs: number; endMs: number }>;
+}): Promise<{ ok: boolean; accepted: boolean; revision: number; updatedAt: string; affectedTeamIds: string[] }> {
+  return api(`/api/schedule/busy`, {
+    method: "PUT",
+    body: JSON.stringify(input),
+  });
+}
+
+/** 获取指定团队的全员空闲与忙碌热力时段快照。 */
+export async function fetchTeamAvailability(
+  teamId: string,
+  opts?: { date?: string; days?: number; tzOffsetMin?: number; minFreeMin?: number },
+): Promise<TeamAvailabilitySnapshotDTO> {
+  const params = new URLSearchParams();
+  if (opts?.date) params.set("date", opts.date);
+  if (opts?.days !== undefined) params.set("days", String(opts.days));
+  if (opts?.tzOffsetMin !== undefined) params.set("tzOffsetMin", String(opts.tzOffsetMin));
+  if (opts?.minFreeMin !== undefined) params.set("minFreeMin", String(opts.minFreeMin));
+  const qs = params.toString();
+  return api<TeamAvailabilitySnapshotDTO>(
+    `/api/teams/${encodeURIComponent(teamId)}/availability${qs ? `?${qs}` : ""}`,
+  );
+}
 /* ────────────────────────────── 蓝图后端抽象 ────────────────────────────── */
 
 export interface BlueprintBackend {
   readonly kind: "remote" | "local";
-  load(teamId: string): Promise<BlueprintSnapshotDTO>;
-  createNode(teamId: string, input: CreateNodeInput): Promise<{ node: BlueprintNodeDTO; overloadWarning?: OverloadWarningDTO }>;
-  patchNode(teamId: string, nodeId: string, patch: PatchNodeInput): Promise<{ node: BlueprintNodeDTO }>;
-  deleteNode(teamId: string, nodeId: string): Promise<{ ok: true; removedWireIds: string[] }>;
-  createWire(teamId: string, endpoints: WireEndpoints): Promise<{ wire: BlueprintWireDTO; conflicts: RadarConflictDTO[] }>;
-  patchWire(teamId: string, wireId: string, meta: NonNullable<BlueprintWireDTO["meta"]>): Promise<{ wire: BlueprintWireDTO }>;
-  deleteWire(teamId: string, wireId: string): Promise<{ ok: true; conflicts: RadarConflictDTO[] }>;
+  load(teamId: string, boardId?: string): Promise<BlueprintSnapshotDTO>;
+  createNode(teamId: string, input: CreateNodeInput, boardId?: string): Promise<{ node: BlueprintNodeDTO; overloadWarning?: OverloadWarningDTO }>;
+  patchNode(teamId: string, nodeId: string, patch: PatchNodeInput, boardId?: string): Promise<{ node: BlueprintNodeDTO }>;
+  deleteNode(teamId: string, nodeId: string, boardId?: string): Promise<{ ok: true; removedWireIds: string[] }>;
+  createWire(teamId: string, endpoints: WireEndpoints, boardId?: string): Promise<{ wire: BlueprintWireDTO; conflicts: RadarConflictDTO[] }>;
+  patchWire(teamId: string, wireId: string, meta: NonNullable<BlueprintWireDTO["meta"]>, boardId?: string): Promise<{ wire: BlueprintWireDTO }>;
+  deleteWire(teamId: string, wireId: string, boardId?: string): Promise<{ ok: true; conflicts: RadarConflictDTO[] }>;
   nudge(teamId: string, nodeId: string): Promise<{ ok: true; nudgeCount: number }>;
   review(
     teamId: string,
@@ -143,15 +200,18 @@ export interface BlueprintBackend {
   ): Promise<{ ok: true; status: WorkItemStatus; unlockedNodeIds: string[] }>;
 }
 
-const teamPath = (teamId: string, suffix: string) => `/api/teams/${encodeURIComponent(teamId)}${suffix}`;
+const teamPath = (teamId: string, suffix: string, boardId?: string) => {
+  const base = `/api/teams/${encodeURIComponent(teamId)}${suffix}`;
+  return boardId && boardId !== teamId ? `${base}?boardId=${encodeURIComponent(boardId)}` : base;
+};
 
 /** 真·远端后端：一个字段不加、一个字段不漏地照契约发请求。 */
 export const remoteBlueprintBackend: BlueprintBackend = {
   kind: "remote",
-  load: (teamId) => api<BlueprintSnapshotDTO>(teamPath(teamId, "/blueprint")),
-  createNode: (teamId, input) =>
+  load: (teamId, boardId) => api<BlueprintSnapshotDTO>(teamPath(teamId, "/blueprint", boardId)),
+  createNode: (teamId, input, boardId) =>
     api<{ node: BlueprintNodeDTO; overloadWarning?: OverloadWarningDTO }>(
-      teamPath(teamId, "/blueprint/nodes"),
+      teamPath(teamId, "/blueprint/nodes", boardId),
       {
         method: "POST",
         // 只发契约里有的字段：`ownerName` 是本机后备后端自己的便利字段，不发出去。
@@ -167,32 +227,32 @@ export const remoteBlueprintBackend: BlueprintBackend = {
         }),
       },
     ),
-  patchNode: (teamId, nodeId, patch) => {
+  patchNode: (teamId, nodeId, patch, boardId) => {
     // ownerName 只服务本机便利字段，远端契约只收 ownerId。
     const { ownerName: _ownerName, ...wirePatch } = patch;
-    return api<{ node: BlueprintNodeDTO }>(teamPath(teamId, `/blueprint/nodes/${encodeURIComponent(nodeId)}`), {
+    return api<{ node: BlueprintNodeDTO }>(teamPath(teamId, `/blueprint/nodes/${encodeURIComponent(nodeId)}`, boardId), {
       method: "PATCH",
       body: JSON.stringify(wirePatch),
     });
   },
-  deleteNode: (teamId, nodeId) =>
+  deleteNode: (teamId, nodeId, boardId) =>
     api<{ ok: true; removedWireIds: string[] }>(
-      teamPath(teamId, `/blueprint/nodes/${encodeURIComponent(nodeId)}`),
+      teamPath(teamId, `/blueprint/nodes/${encodeURIComponent(nodeId)}`, boardId),
       { method: "DELETE" },
     ),
-  createWire: (teamId, endpoints) =>
+  createWire: (teamId, endpoints, boardId) =>
     api<{ wire: BlueprintWireDTO; conflicts: RadarConflictDTO[] }>(
-      teamPath(teamId, "/blueprint/wires"),
+      teamPath(teamId, "/blueprint/wires", boardId),
       { method: "POST", body: JSON.stringify(endpoints) },
     ),
-  patchWire: (teamId, wireId, meta) =>
+  patchWire: (teamId, wireId, meta, boardId) =>
     api<{ wire: BlueprintWireDTO }>(
-      teamPath(teamId, `/blueprint/wires/${encodeURIComponent(wireId)}`),
+      teamPath(teamId, `/blueprint/wires/${encodeURIComponent(wireId)}`, boardId),
       { method: "PATCH", body: JSON.stringify({ meta }) },
     ),
-  deleteWire: (teamId, wireId) =>
+  deleteWire: (teamId, wireId, boardId) =>
     api<{ ok: true; conflicts: RadarConflictDTO[] }>(
-      teamPath(teamId, `/blueprint/wires/${encodeURIComponent(wireId)}`),
+      teamPath(teamId, `/blueprint/wires/${encodeURIComponent(wireId)}`, boardId),
       { method: "DELETE" },
     ),
   nudge: (teamId, nodeId) =>

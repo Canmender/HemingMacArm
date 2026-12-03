@@ -943,7 +943,13 @@ const LAYER_STATE_EXPR = `(() => {
     return cs.visibility !== "hidden" && cs.display !== "none";
   };
   const sels = ['[data-testid$="-overlay"]', '[data-testid="vm-overlay"]', '[data-testid="dossier"]', '[data-testid="island-cabin"]'];
-  return sels.filter((sel) => [...document.querySelectorAll(sel)].some(vis));
+  const labels = new Set();
+  for (const sel of sels) {
+    for (const el of document.querySelectorAll(sel)) {
+      if (vis(el)) labels.add(el.getAttribute('data-testid') || sel);
+    }
+  }
+  return [...labels];
 })()`;
 
 async function pressEscape(cdp, sid) {
@@ -998,12 +1004,13 @@ async function resetLayers(cdp, sid) {
           return null;
         };
         const btn = pick([
-          '.v2-overlay-close',
+          '.v2-overlay-close[aria-label^="收起"]',
           '[data-testid="vm-overlay"] button[aria-label^="关闭"]',
           '[data-testid="dossier"] button[aria-label^="收起"]',
           '.vm-modal__close',
           'button[aria-label="收起指挥舱"]',
           'button[aria-label^="收起"]',
+          '.v2-overlay-close',
         ]);
         if (!btn) return false;
         btn.click();
@@ -1260,7 +1267,7 @@ async function openModalSurface(cdp, sid, kind, title) {
   const reset = await resetLayers(cdp, sid);
   if (!reset.ok) throw new Error(`清场失败，仍有浮层未关闭：${reset.layers.join(", ")}`);
   await requireShell(cdp, sid);
-  if (kind === "team") await clickIslandEntry(cdp, sid, "island-seg-team", "团队与好友");
+  if (kind === "team") await clickIslandEntry(cdp, sid, "island-dormant", "团队与好友");
   else await clickIntegrationEntry(cdp, sid, title);
   try {
     await waitForSelector(cdp, sid, SELECTORS.modalDialog, 6000, `${title}浮窗`);
@@ -1333,7 +1340,7 @@ async function openDossierSurface(cdp, sid) {
       cdp,
       sid,
       `(() => {
-        const hit = [...document.querySelectorAll('[role="menuitem"]')].find((el) => (el.textContent || '').includes('新建万能卡'));
+        const hit = [...document.querySelectorAll('[role="menuitem"]')].find((el) => el.getAttribute('aria-label') === '新建万能卡' || (el.textContent || '').includes('万能卡'));
         hit?.click();
         return !!hit;
       })()`,

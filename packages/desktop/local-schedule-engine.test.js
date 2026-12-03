@@ -37,6 +37,18 @@ test("单双周课表解析与 WakeUp/VLM 导入在无 Python 下直接运行", 
   });
   assert.equal(w1.slots.length, 1);
   assert.equal(w2.slots.length, 0);
+
+  const fullTerm = handleBuiltinScheduleMethod("timetable.expand", {
+    courses: imported.courses,
+    semesterStartMonday: "2026-09-07",
+    startWeek: 1,
+    endWeek: 16,
+  });
+  assert.equal(fullTerm.slots.length, 8);
+  assert.deepEqual(
+    fullTerm.slots.map((s) => s.weekNum),
+    [1, 3, 5, 7, 9, 11, 13, 15],
+  );
 });
 
 test("阅后即焚聊天编排脱敏、去重并销毁临时目录", () => {

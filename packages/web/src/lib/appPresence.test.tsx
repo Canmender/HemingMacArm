@@ -73,6 +73,22 @@ describe("lib/appPresence", () => {
     handlers.onEvent({ type: "blueprint_updated", teamId: "t1", kind: "node", entityId: "n1" } as never);
     expect(applyRealtime).toHaveBeenCalledTimes(2);
     expect(upsertActivity).toHaveBeenCalledTimes(1);
+
+    // 实时协作者光标与自由移动同步进入画桌，不上岛打扰
+    handlers.onEvent({
+      type: "presence_cursor",
+      teamId: "t1",
+      userId: "u2",
+      displayName: "周叙",
+      x: 240,
+      y: 180,
+      mode: "drag",
+      nodeId: "n1",
+      nodeX: 300,
+      nodeY: 220,
+    } as never);
+    expect(applyRealtime).toHaveBeenCalledTimes(3);
+    expect(upsertActivity).toHaveBeenCalledTimes(1);
   });
 
   it("未登录：不建连；登出后关闭", () => {

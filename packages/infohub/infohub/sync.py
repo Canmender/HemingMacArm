@@ -15,7 +15,6 @@ Progress = Callable[[str, int, int], None]
 
 #: 供测试与平台判断使用；macOS 不加载任何 Win32 采集模块。
 IS_MACOS = sys.platform == "darwin"
-
 WECHAT_MISSING = "没有找到微信数据目录，请确认微信已登录并产生过数据"
 QQNT_MISSING = "没有找到 QQNT 消息库，请确认 QQ 已登录"
 QQ_EXPORT_MISSING = "没有找到 QQ 导出目录，请确认导出目录存在（或改用 QQNT 模式）"
@@ -168,5 +167,3 @@ def sync_all(
         if own:
             store.close()
     return reports
-
-

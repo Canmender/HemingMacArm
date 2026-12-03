@@ -131,7 +131,15 @@ evals/fixtures/bench-git-leak-recovery/
 
 # 服务端部署包产物（可重建，不进版本库）
 /packages/server/release/
-# Rust Cargo 构建产物（native-core / agent-pipeline 等）
+
+# Rust 原生桥构建产物（cargo build 生成，可由 Cargo.toml/Cargo.lock 重建）
+packages/native-core/target/
+
+# 开屏素材工作区与中间版本（最终只提交 packages/desktop/assets/splash-heming-5s.mp4）
+/splash-pipa-workbench/gif/
+packages/desktop/assets/splash-heming-10s.mp4
+
+# Rust Cargo 构建产物（native-core 等）
 target/
 
 # Python 测试与虚拟环境缓存

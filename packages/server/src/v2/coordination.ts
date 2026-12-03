@@ -5,8 +5,9 @@
  * 这里只回答「能不能连」「谁解锁」「谁过载」「是否撞车」「能否催办」。
  */
 import type {
-  BlueprintNodeDTO, BlueprintWireDTO, MemberLoadDTO, OverloadWarningDTO,
-  RadarConflictDTO, WorkingSetLeaseDTO, TeamConventionDTO, ConventionStatus,
+  BlueprintNodeDTO, BlueprintWireDTO, BusyIntervalDTO, MemberLoadDTO, OverloadWarningDTO,
+  RadarConflictDTO, WorkingSetLeaseDTO, TeamAvailabilityDayDTO, TeamAvailabilitySegmentDTO,
+  TeamAvailabilitySlotDTO, TeamAvailabilitySnapshotDTO, TeamConventionDTO, ConventionStatus,
 } from "@heming/shared";
 import type { MemberBrief } from "./store.js";
 
@@ -162,4 +163,176 @@ export function nextConventionStatus(
   if (decision === "stale") return current === "active" || current === "vouched" ? "stale" : null;
   if (decision === "archive") return current === "stale" ? "archived" : null;
   return null;
+}
+
+/** 合并重叠或相邻的忙碌时段，O(N log N)，同时压缩体积并消除重叠计数误差。 */
+export function mergeBusyIntervals(intervals: readonly BusyIntervalDTO[]): BusyIntervalDTO[] {
+  const valid = intervals
+    .filter((iv) => Number.isFinite(iv.startMs) && Number.isFinite(iv.endMs) && iv.endMs > iv.startMs)
+    .map((iv) => ({ startMs: Math.floor(iv.startMs), endMs: Math.floor(iv.endMs) }))
+    .sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
+  if (valid.length === 0) return [];
+  const merged: BusyIntervalDTO[] = [valid[0]!];
+  for (let i = 1; i < valid.length; i += 1) {
+    const cur = valid[i]!;
+    const last = merged[merged.length - 1]!;
+    if (cur.startMs <= last.endMs) {
+      if (cur.endMs > last.endMs) last.endMs = cur.endMs;
+    } else {
+      merged.push(cur);
+    }
+  }
+  return merged;
+}
+
+function shiftDateKeyUtc(dateKey: string, deltaDays: number): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateKey);
+  if (!m) return dateKey;
+  const dt = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + deltaDays));
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${dt.getUTCFullYear()}-${pad(dt.getUTCMonth() + 1)}-${pad(dt.getUTCDate())}`;
+}
+
+function localDayBoundsMs(dateKey: string, tzOffsetMin: number, startHour: number, endHour: number): { dayStartMs: number; dayEndMs: number } {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateKey);
+  const now = new Date();
+  const y = m ? Number(m[1]) : now.getUTCFullYear();
+  const mo = m ? Number(m[2]) - 1 : now.getUTCMonth();
+  const d = m ? Number(m[3]) : now.getUTCDate();
+  const midnightMs = Date.UTC(y, mo, d, 0, 0, 0, 0) + tzOffsetMin * 60_000;
+  return {
+    dayStartMs: midnightMs + startHour * 3_600_000,
+    dayEndMs: midnightMs + endHour * 3_600_000,
+  };
+}
+
+/**
+ * 扫描线算法计算团队全员空闲时段与忙碌热力分段，复杂度 O(K log K)。
+ * 全程只接收脱敏时间戳区间，绝不接触任何日程标题或正文。
+ */
+export function computeTeamAvailability(input: {
+  teamId: string;
+  memberIds: readonly string[];
+  members?: ReadonlyArray<{ userId: string; displayName: string }>;
+  busyByUser: ReadonlyMap<string, readonly BusyIntervalDTO[]>;
+  startDateKey: string;
+  days?: number;
+  tzOffsetMin?: number;
+  dayStartHour?: number;
+  dayEndHour?: number;
+  minFreeMin?: number;
+  version: number;
+  computedAt: string;
+}): TeamAvailabilitySnapshotDTO {
+  const memberIds = [...new Set(input.memberIds)];
+  const nameById = new Map((input.members ?? []).map((m) => [m.userId, m.displayName]));
+  const members = memberIds.map((userId) => ({
+    userId,
+    displayName: nameById.get(userId) ?? userId,
+  }));
+  const memberCount = memberIds.length;
+  const syncedMemberCount = memberIds.filter((uid) => input.busyByUser.has(uid)).length;
+  const numDays = Math.max(1, Math.min(14, Math.floor(input.days ?? 3)));
+  const tzOffsetMin = Number.isFinite(input.tzOffsetMin) ? Math.floor(input.tzOffsetMin!) : 0;
+  const dayStartHour = Math.max(0, Math.min(23, Math.floor(input.dayStartHour ?? 8)));
+  const dayEndHour = Math.max(dayStartHour + 1, Math.min(24, Math.floor(input.dayEndHour ?? 22)));
+  const minFreeMs = Math.max(5, Math.min(240, Math.floor(input.minFreeMin ?? 30))) * 60_000;
+
+  const sameIds = (a: readonly string[] | undefined, b: readonly string[]): boolean =>
+    !!a && a.length === b.length && a.every((id, i) => id === b[i]);
+
+  const days: TeamAvailabilityDayDTO[] = [];
+
+  for (let offset = 0; offset < numDays; offset += 1) {
+    const dateKey = shiftDateKeyUtc(input.startDateKey, offset);
+    const { dayStartMs, dayEndMs } = localDayBoundsMs(dateKey, tzOffsetMin, dayStartHour, dayEndHour);
+
+    const events: Array<{ time: number; delta: 1 | -1; uid: string }> = [];
+    for (const uid of memberIds) {
+      const intervals = input.busyByUser.get(uid);
+      if (!intervals || intervals.length === 0) continue;
+      for (const iv of intervals) {
+        if (iv.endMs <= dayStartMs || iv.startMs >= dayEndMs) continue;
+        const s = Math.max(dayStartMs, iv.startMs);
+        const e = Math.min(dayEndMs, iv.endMs);
+        if (e > s) {
+          events.push({ time: s, delta: 1, uid });
+          events.push({ time: e, delta: -1, uid });
+        }
+      }
+    }
+
+    // 同一时刻先关闭 (-1) 再开启 (+1)，避免 10:00 结束与 10:00 开始被误判为重叠。
+    events.sort((a, b) => a.time - b.time || a.delta - b.delta);
+
+    const segments: TeamAvailabilitySegmentDTO[] = [];
+    const activeByUser = new Map<string, number>();
+    const dayFreeSet = new Set<string>();
+    let busyUsers = 0;
+    let cursor = dayStartMs;
+
+    const pushSegment = (startMs: number, endMs: number, busyCount: number) => {
+      if (endMs <= startMs) return;
+      const freeMemberIds = memberIds.filter((uid) => !activeByUser.has(uid));
+      for (const uid of freeMemberIds) dayFreeSet.add(uid);
+      const freeCount = freeMemberIds.length;
+      const prev = segments[segments.length - 1];
+      if (prev && prev.busyCount === busyCount && prev.endMs === startMs && sameIds(prev.freeMemberIds, freeMemberIds)) {
+        prev.endMs = endMs;
+      } else {
+        segments.push({ startMs, endMs, busyCount, freeCount, freeMemberIds });
+      }
+    };
+
+    let idx = 0;
+    while (idx < events.length) {
+      const t = events[idx]!.time;
+      if (t > cursor) {
+        pushSegment(cursor, t, busyUsers);
+        cursor = t;
+      }
+      while (idx < events.length && events[idx]!.time === t) {
+        const ev = events[idx]!;
+        const prevCount = activeByUser.get(ev.uid) ?? 0;
+        const nextCount = Math.max(0, prevCount + ev.delta);
+        if (prevCount === 0 && nextCount > 0) busyUsers += 1;
+        else if (prevCount > 0 && nextCount === 0) busyUsers = Math.max(0, busyUsers - 1);
+        if (nextCount === 0) activeByUser.delete(ev.uid);
+        else activeByUser.set(ev.uid, nextCount);
+        idx += 1;
+      }
+    }
+    if (cursor < dayEndMs) {
+      pushSegment(cursor, dayEndMs, busyUsers);
+    }
+
+    const allFreeSlots: TeamAvailabilitySlotDTO[] = segments
+      .filter((seg) => seg.busyCount === 0 && seg.endMs - seg.startMs >= minFreeMs)
+      .map((seg) => ({
+        startMs: seg.startMs,
+        endMs: seg.endMs,
+        durationMin: Math.round((seg.endMs - seg.startMs) / 60_000),
+      }));
+
+    const dayFreeMemberIds = memberIds.filter((uid) => dayFreeSet.has(uid));
+
+    days.push({
+      dateKey,
+      dayStartMs,
+      dayEndMs,
+      allFreeSlots,
+      segments,
+      dayFreeMemberIds,
+    });
+  }
+
+  return {
+    teamId: input.teamId,
+    memberCount,
+    syncedMemberCount,
+    computedAt: input.computedAt,
+    version: input.version,
+    members,
+    days,
+  };
 }

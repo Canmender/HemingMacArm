@@ -11,8 +11,28 @@ import { formatShortClock, formatTimeRangeBadge } from "./timeRangeCard.js";
 
 export type ScheduleSource = "manual" | "wechat" | "qq" | "timetable";
 export type ScheduleKind = "fixed_event" | "flexible_task" | "deadline" | "course_anchor";
+/** 区分「日程」（当天某一个具体时间段要做的事）与「待办」（当天要做的事，不绑定具体执行时间段）。 */
+export type ScheduleCategory = "schedule" | "todo";
+/** 区分事项归属与参与方式：本人亲自执行 / 需主动报名或可选参与 / 需转发或指派他人执行。 */
+export type ScheduleInvolvement = "self" | "signup" | "delegate";
 export type BlueprintMetaScalar = string | number | boolean;
 export type BlueprintMetaMap = Record<string, BlueprintMetaScalar>;
+
+export function resolveScheduleCategory(input: {
+  category?: ScheduleCategory;
+  kind?: ScheduleKind;
+  allDay?: boolean;
+}): ScheduleCategory {
+  if (input.category === "schedule" || input.category === "todo") return input.category;
+  if (input.allDay) return "todo";
+  if (input.kind === "deadline" || input.kind === "flexible_task") return "todo";
+  return "schedule";
+}
+
+export function normalizeScheduleInvolvement(raw: unknown): ScheduleInvolvement {
+  if (raw === "signup" || raw === "delegate" || raw === "self") return raw;
+  return "self";
+}
 
 export interface NodeScheduleMeta {
   source: ScheduleSource;
@@ -40,6 +60,12 @@ export interface EphemeralArrangedLogInput {
   priority: number;
   source?: "wechat" | "qq";
   kind?: ScheduleKind;
+  /** 日程（具体时间段）或待办（当天事项）。 */
+  category?: ScheduleCategory;
+  /** 归属参与方式：本人执行 / 需报名 / 指派他人。 */
+  involvement?: ScheduleInvolvement;
+  /** 指派对象或面向群体（如：全班同学、李四、宣传委员）。 */
+  assignee?: string;
   allDay?: boolean;
   deadlineAtMs?: number;
 }
@@ -48,6 +74,7 @@ export interface CourseSlotInput {
   courseName: string;
   startAtMs: number;
   endAtMs: number;
+  campus?: string;
   classroom?: string;
   teacher?: string;
   courseCode?: string;

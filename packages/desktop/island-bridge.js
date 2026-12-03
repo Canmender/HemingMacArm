@@ -58,6 +58,7 @@ function normalizePreferences(value) {
  * @param {() => boolean} [deps.isSplashVisible]
  * @param {(win: any, snapshot: object) => void} deps.sendSnapshot
  * @param {(channel: string, payload: any) => boolean} deps.sendToMain
+ * @param {(action: object) => void} [deps.focusMainWindow]
  * @param {() => any[]} deps.getDisplays
  * @param {() => {x: number, y: number}} deps.getCursorPoint
  * @param {typeof setInterval} deps.setInterval
@@ -81,6 +82,7 @@ function createIslandBridge(deps) {
     isSplashVisible,
     sendSnapshot,
     sendToMain,
+    focusMainWindow,
     getDisplays,
     getCursorPoint,
     setInterval: setIntervalFn,
@@ -279,6 +281,13 @@ function createIslandBridge(deps) {
       delivered = sendToMain("island:remote-action", action) !== false;
     } catch (error) {
       log("[heming] 灵动岛动作转发失败：", (error && error.message) || error);
+    }
+    if (action.type.startsWith("nav:") && typeof focusMainWindow === "function") {
+      try {
+        focusMainWindow(action);
+      } catch (error) {
+        log("[heming] 灵动岛唤起主窗口失败：", (error && error.message) || error);
+      }
     }
     // 点完立即收回交互（除非动作本身是让用户继续在主窗里操作）。
     if (action.type !== "nav:open-conversation" && action.type !== "nav:open-team" && action.type !== "model:switch") {

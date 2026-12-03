@@ -1,6 +1,6 @@
 {
   "name": "@heming/agent-core",
-  "version": "420.4.219",
+  "version": "422.4.219",
   "private": true,
   "type": "module",
   "main": "dist/index.js",
@@ -18,5 +18,5 @@
     "typescript": "^5.9.3",
     "vitest": "^5.0.5"
   },
-  "hemingVersion": "d.420.4.219.15"
+  "hemingVersion": "d.422.4.219.15"
 }

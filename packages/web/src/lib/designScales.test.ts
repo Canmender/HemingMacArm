@@ -605,12 +605,7 @@ describe("Editorial Ink 2.5：页签 FLIP 与异步按钮不倒退", () => {
 describe("Editorial Ink 2.5：知识库字面符号不倒退", () => {
   const read = (rel: string) => rel === "index.css" ? readUiCss() : readFileSync(join(process.cwd(), SRC, rel), "utf8");
 
-  it("脏标记 ● / 关闭 × / 清空 × / 置顶 📌 都换成矢量或 CSS 点", () => {
-    const page = read("components/knowledge/KnowledgePage.tsx");
-    expect(page).toMatch(/aria-label="未保存"[\s\S]{0,180}rounded-full bg-warn/);
-    expect(page).not.toMatch(/>\s*●\s*</);
-    expect(page).toMatch(/aria-label=\{`关闭标签[^`]*`\}[\s\S]{0,320}<XIcon/);
-    expect(page).not.toMatch(/>×</);
+  it("置顶 📌 与搜索清除都换成矢量图标", () => {
     const search = read("components/knowledge/SearchPanel.tsx");
     expect(search).toContain("<XIcon");
     expect(search).not.toMatch(/>×</);
@@ -636,9 +631,7 @@ describe("Editorial Ink 2.5：知识库字面符号不倒退", () => {
     expect(graph).not.toContain("transform .15s ease");
   });
 
-  it("右栏折叠箭头补 transition-transform，FileTree 目录箭头保留旋转过渡", () => {
-    const page = read("components/knowledge/KnowledgePage.tsx");
-    expect(page).toMatch(/rightOpen \? "rotate-180"[\s\S]{0,20}transition-transform|transition-transform[\s\S]{0,40}rightOpen \? "rotate-180"/);
+  it("FileTree 目录箭头保留旋转过渡", () => {
     const tree = read("components/knowledge/FileTree.tsx");
     expect(tree).toMatch(/ChevronIcon[\s\S]{0,200}transition-transform/);
   });
@@ -651,20 +644,16 @@ describe("Editorial Ink 2.5：知识库字面符号不倒退", () => {
 describe("Editorial Ink 2.5：知识库状态徽标不倒退", () => {
   const read = (rel: string) => rel === "index.css" ? readUiCss() : readFileSync(join(process.cwd(), SRC, rel), "utf8");
 
-  it("只读徽标统一到 ui-chip（去掉 rounded-sm 手写胶囊）", () => {
-    const page = read("components/knowledge/KnowledgePage.tsx");
-    expect(page).toContain('ui-chip ui-chip--note">只读来源</span>');
-    expect(page).not.toMatch(/rounded-sm bg-subtle-3[^\n]*只读来源/);
+  it("CanvasPane 只读徽标统一到 ui-chip", () => {
     const canvas = read("components/knowledge/canvas/CanvasPane.tsx");
     expect(canvas).toContain('ui-chip ui-chip--plain">只读</span>');
     expect(canvas).not.toMatch(/rounded-sm border border-line[^\n]*text-ui-xs[^\n]*只读/);
   });
 
-  it("索引中/篇笔记走 ui-chip（spinner + tabular 数字）", () => {
+  it("云端知识库不再出现 Obsidian/默认本地库/合并库提示", () => {
     const page = read("components/knowledge/KnowledgePage.tsx");
-    expect(page).toMatch(/ui-chip ui-chip--plain[\s\S]{0,60}<span className="ui-spin"/);
-    expect(page).toMatch(/索引中 \{Math\.round\(store\.indexProgress \* 100\)\}%/);
-    expect(page).toMatch(/ui-chip ui-chip--ok[\s\S]{0,60}篇笔记/);
+    expect(page).not.toContain("Obsidian");
+    expect(page).not.toContain("接入 Obsidian 库");
     expect(page).not.toContain("正在建索引");
   });
 
@@ -689,9 +678,8 @@ describe("Editorial Ink 2.5：知识库状态徽标不倒退", () => {
     expect(wiki).not.toMatch(/rounded-sm border border-line px-1 text-ui-xs/);
   });
 
-  it("快捷键串用 Kbd 键帽（KnowledgePage / EditorPane / QuickOpen / CanvasPane）", () => {
+  it("快捷键串用 Kbd 键帽（EditorPane / QuickOpen / CanvasPane）", () => {
     for (const rel of [
-      "components/knowledge/KnowledgePage.tsx",
       "components/knowledge/EditorPane.tsx",
       "components/knowledge/QuickOpen.tsx",
       "components/knowledge/canvas/CanvasPane.tsx",
@@ -749,13 +737,10 @@ describe("Editorial Ink 2.5：浮层入场与悬停微交互不倒退", () => {
   const read = (rel: string) => rel === "index.css" ? readUiCss() : readFileSync(join(process.cwd(), SRC, rel), "utf8");
   const css = readUiCss();
 
-  it("浮层菜单入场：ui-menu-pop 关键帧 + 两处菜单挂载", () => {
+  it("浮层菜单入场：ui-menu-pop 关键帧 + 树菜单挂载", () => {
     expect(css).toContain("@keyframes ui-menu-pop");
     expect(css).toMatch(/\.ui-menu-pop \{[^}]*animation: ui-menu-pop var\(--m-panel\) var\(--m-ease-enter\)/s);
     expect(css).toContain(".ui-menu-pop--right");
-    const page = read("components/knowledge/KnowledgePage.tsx");
-    expect(page).toContain('className="ui-menu-pop ui-menu-pop--right');
-    expect(page).toMatch(/role="menu"[\s\S]{0,120}ui-menu-pop--right/);
     const tree = read("components/knowledge/FileTree.tsx");
     expect(tree).toContain('className="ui-menu-pop fixed');
   });
@@ -824,13 +809,6 @@ describe("Editorial Ink 2.5：知识库密集列表行不倒退", () => {
     expect(tag).toContain("relative flex min-h-8 w-full items-center");
     expect(tag).toContain("before:w-0.5 before:rounded-full before:bg-heming-accent");
     expect(tag).toContain("ui-chip ui-chip--plain ml-auto shrink-0 tabular-nums");
-  });
-
-  it("标签过滤笔记行 32px + 过渡 + 强调左边栏", () => {
-    const page = read("components/knowledge/KnowledgePage.tsx");
-    expect(page).toContain("relative block min-h-8 w-full truncate rounded-md px-2 py-1");
-    expect(page).toMatch(/min-h-8 w-full truncate rounded-md px-2 py-1 text-left text-ui-md transition-colors/);
-    expect(page).not.toMatch(/block w-full truncate rounded-sm px-2 py-\[3px\]/);
   });
 });
 
@@ -940,16 +918,15 @@ describe("Editorial Ink 2.5：知识库编辑器排版与团队文档语义不�
     expect(css).toMatch(/\.ui-editor-focus:focus-within \{[^}]*box-shadow: inset 0 0 0 2px/);
   });
 
-  it("团队文档标题不跳级到 h1，收藏提示有语义", () => {
+  it("团队文档标题不跳级到 h1，操作提示有语义", () => {
     const team = read("components/knowledge/TeamKnowledgeView.tsx");
     expect(team).not.toMatch(/<h1[ \n]/);
     expect(team).toMatch(/<h2 className="truncate text-ui-xl/);
     expect(team).toContain('kind: "success"');
     expect(team).toContain('kind: "danger"');
     expect(team).toContain('kind: "warn"');
-    expect(team).toContain('role={favNotice.kind === "success" ? "status" : "alert"}');
+    expect(team).toContain('role={notice.kind === "success" ? "status" : "alert"}');
     expect(team).toContain("ui-alert-success");
-    expect(team).not.toMatch(/favNotice \? <p className="ui-caption mt-1 text-muted">/);
   });
 });
 /*
@@ -989,15 +966,9 @@ describe("Editorial Ink 2.5：知识库搜索条与三栏壳层不倒退", () =>
     expect(qo).not.toMatch(/w-full border-b border-line px-3\.5 py-2\.5/);
   });
 
-  it("抽屉遮罩走 --scrim，页脚不重复编辑器状态栏的快捷键", () => {
+  it("抽屉遮罩走 --scrim", () => {
     const css = read("index.css");
     expect(css).toMatch(/\.bg-scrim \{[^}]*background-color: var\(--scrim\)/);
-    const page = read("components/knowledge/KnowledgePage.tsx");
-    expect(page).toContain("bg-scrim");
-    expect(page).not.toContain("bg-ink/30");
-    // 库级页脚只留 ⌘/Ctrl+O；⌘/Ctrl+S / ⌘/Ctrl+F 归编辑器状态栏
-    expect(page).toContain("<Kbd>{MOD_KEY}</Kbd><Kbd>O</Kbd> 快速切换");
-    expect(page).not.toContain("<Kbd>{MOD_KEY}</Kbd><Kbd>F</Kbd> 编辑器内搜索");
   });
 });
 /*
@@ -1166,35 +1137,7 @@ describe("Editorial Ink 2.5：知识库表单字段与菜单/清除键（DESIGN-
     }
   });
 
-  it("页头 CTA 与同排 32px 控件齐平；清除/标签关闭/反链触发键改基元（BUTTON-006）", () => {
-    const page = read("components/knowledge/KnowledgePage.tsx");
-    expect(page).toMatch(/size="md" variant="primary"[\s\S]{0,300}新建笔记/);
-    expect(page).not.toContain("ui-link h-5 ui-hit");
-    expect(page).not.toContain("h-6 w-5 items-center justify-center rounded-sm");
-    expect(page).toMatch(/flex h-6 w-6 shrink-0 items-center justify-center rounded-md/);
-    // 窄屏反链触发键：IconButton + --shadow-raised，而不是手写 32×32 + shadow-sm
-    expect(page).toContain('label="打开反链面板"');
-    expect(page).toContain("shadow-[var(--shadow-raised)]");
-    expect(page).not.toContain("rounded-lg border border-line-soft bg-surface text-muted shadow-sm");
-  });
-
-  it("搜索清除键 28px 圆角 + 32px 命中区（BUTTON-007）", () => {
-    const sheet = css();
-    expect(sheet).toMatch(/\.ui-search-clear \{[^}]*h-7 w-7[^}]*rounded-md/);
-    expect(sheet).toMatch(/\.ui-search-clear::after \{[^}]*inset: -2px/);
-    expect(sheet).toMatch(/\.ui-search > \.ui-input \{[^}]*padding-right: 36px/);
-    expect(sheet).not.toContain("absolute right-1 inline-flex h-6 w-6 items-center justify-center rounded-sm");
-  });
-
-  it("两个浮层菜单：32px 菜单项 + 前置图标 + ↓↑/Home/End roving focus（BUTTON-008）", () => {
-    const page = read("components/knowledge/KnowledgePage.tsx");
-    expect(page).toContain("flex min-h-8 w-full items-center gap-2 rounded-md px-2.5 py-1.5");
-    expect(page).not.toMatch(/className="ui-hit block w-full rounded-sm px-2 py-1\.5/);
-    expect(page).toContain("onKeyDown={onMoreMenuKeyDown}");
-    expect(page).toMatch(/event\.key === "ArrowDown"[\s\S]{0,400}% items\.length/);
-    // 首个菜单项在打开时获得焦点
-    expect(page).toMatch(/moreRef\.current\?\.querySelector<HTMLElement>\('\[role="menuitem"\]'\)\?\.focus\(\)/);
-
+  it("FileTree 菜单项：32px + 前置图标 + ↓↑/Home/End roving focus", () => {
     const tree = read("components/knowledge/FileTree.tsx");
     expect(tree).toContain("flex min-h-8 w-full items-center gap-2 rounded-md px-2.5 py-1.5");
     expect(tree).not.toContain("flex w-full items-center rounded-sm px-2.5 py-1");
@@ -1209,16 +1152,7 @@ describe("Editorial Ink 2.5：知识库分段控件与页签统一（SELECT-003/
   const read = (rel: string) => rel === "index.css" ? readUiCss() : readFileSync(join(process.cwd(), SRC, rel), "utf8");
   const css = () =>
     readUiCss().replace(/\/\*[\s\S]*?\*\//g, "");
-  it("编辑模式三态与图谱两个切换组都收口到 .ui-segment-group / .ui-segment（SELECT-003）", () => {
-    const page = read("components/knowledge/KnowledgePage.tsx");
-    expect(page).toContain('aria-label="编辑模式"');
-    expect(page).toContain('className="ui-segment-group shrink-0"');
-    expect(page).toMatch(/className="ui-segment"/);
-    // 三态此前是 Button，选中态实心强调色填充；不应再回到 Button 组件
-    expect(page).not.toMatch(/aria-label="编辑模式"[\s\S]{0,120}<Button/);
-    // 编辑模式不再使用 ui-btn 的紧凑尺寸
-    expect(page).not.toMatch(/编辑模式[\s\S]{0,600}ui-btn-sm/);
-
+  it("图谱切换组收口到 .ui-segment-group / .ui-segment（SELECT-003）", () => {
     const graph = read("components/knowledge/GraphPane.tsx");
     expect(graph).toContain('role="group" aria-label="图谱范围"');
     expect(graph).toContain('role="group" aria-label="局部跳数"');
@@ -1226,15 +1160,11 @@ describe("Editorial Ink 2.5：知识库分段控件与页签统一（SELECT-003/
     expect(graph).not.toContain('from "../../components/ui/Button.js"');
   });
 
-  it("左栏文件/搜索/标签是真 tablist：aria-selected + roving tabIndex + ←→ 切换（SELECT-004）", () => {
+  it("云端知识库团队切换走真 tablist + aria-selected（SELECT-004）", () => {
     const page = read("components/knowledge/KnowledgePage.tsx");
     expect(page).toContain('role="tablist"');
-    expect(page).toContain('aria-label="侧栏视图"');
-    expect(page).toContain('className="ui-segment-group flex shrink-0 rounded-none border-b border-line-soft px-1.5 py-1"');
-    expect(page).toMatch(/aria-selected=\{tab === "files" \? true : undefined\}|aria-selected=\{tab === tab\}|aria-selected=\{/);
-    expect(page).toMatch(/tabIndex=\{tab === "files" \? 0 : -1\}|tabIndex=\{/);
-    expect(page).toMatch(/event\.key !== "ArrowLeft"[\s\S]{0,120}ArrowRight/);
-    expect(page).toContain('className="ui-segment flex-1 justify-center"');
+    expect(page).toContain('aria-label="切换团队云端知识库"');
+    expect(page).toContain('aria-selected={active}');
   });
 
   it("WikiPanel 视图切换改用分段控件，不再盒状描边 + 实心 bg-ink 选中（SELECT-005）", () => {
@@ -1300,14 +1230,10 @@ describe("Editorial Ink 2.5：自绘下拉选择基元与六处原生 select 迁
     expect(style).toMatch(/\.ui-select-option \{[^}]*min-h-8[^}]*text-ui-sm/);
   });
 
-  it("知识库切换与发布目标改用基元并保留个人/团队分组", () => {
+  it("纯云端知识库按团队直接切换，不混入 Obsidian 本地库", () => {
     const page = read("components/knowledge/KnowledgePage.tsx");
-    expect(page).toContain("const sourceGroups = useMemo(");
-    expect(page).toContain('label: "Obsidian 本地库"');
-    expect(page).toContain('label: "云端知识库"');
-    expect(page).toContain('label="切换知识库"');
-    expect(page).toContain('label="选择发布到的团队"');
-    // 三处原生 select 全部迁走
+    expect(page).toContain('role="tablist" aria-label="切换团队云端知识库"');
+    expect(page).not.toContain("Obsidian 本地库");
     expect(page).not.toContain("<select");
     expect(page).not.toContain("<optgroup");
   });

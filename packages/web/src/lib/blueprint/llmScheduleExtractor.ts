@@ -7,8 +7,16 @@
  *    本地确定性校验、去重与稳定 ID 映射。
  */
 
-import type { EphemeralArrangedLogInput, ScheduleKind } from "./scheduleEngine.js";
+import {
+  normalizeScheduleInvolvement,
+  resolveScheduleCategory,
+  type EphemeralArrangedLogInput,
+  type ScheduleCategory,
+  type ScheduleInvolvement,
+  type ScheduleKind,
+} from "./scheduleEngine.js";
 import { assertAsciiApiKey } from "../apiModelClient.js";
+import { formatUserAiProfilePrompt, type UserAiProfile } from "../../store/userProfile.js";
 
 export interface RawChatSnippet {
   source: "wechat" | "qq";
@@ -55,6 +63,9 @@ export interface ExistingScheduleContext {
   title: string;
   summary?: string;
   kind?: ScheduleKind;
+  category?: ScheduleCategory;
+  involvement?: ScheduleInvolvement;
+  assignee?: string;
   status?: "confirmed" | "pending";
   originLabel?: string;
 }
@@ -64,6 +75,8 @@ export interface LlmExtractorConfig {
   apiKey: string;
   model: string;
   anchorDate?: string;
+  /** 用户自定义身份、姓名、职称与补充提示词（随系统提示词一并送入大模型）。 */
+  userProfile?: Partial<UserAiProfile>;
   /** 最大并发批次数，默认 3（绝大多数情况单批即可完成）。 */
   concurrency?: number;
   /** 单批最大消息数，默认 10000（适配百万上下文单次全量送入）。 */
@@ -462,31 +475,46 @@ function buildSystemPrompt(
   live: ReturnType<typeof formatLocalDateTime>,
   anchorDate: string,
   anchorWeekday: string,
+  userProfile?: Partial<UserAiProfile>,
 ): string {
+  const profileSection = formatUserAiProfilePrompt(userProfile);
+  const profileBlock = profileSection ? `${profileSection}\n\n` : "";
   return (
     `【重要时间基准】今天是 ${anchorDate}（${anchorWeekday}），当前本地时间 ${live.timeStr.slice(0, 5)}（时区 ${live.tzOffset}）。\n` +
-    "你是【高精准度、宁缺毋滥】的个人日程与待办提取助手。你的核心原则是：**绝不误报**——只有同时满足以下 4 道门槛的真实个人日程才允许输出，拿不准的一律丢弃！\n" +
+    profileBlock +
+    "你是【高精准度、宁缺毋滥】的个人日程与待办提取助手。你的核心原则是：**绝不误报**——只有同时满足以下 4 道门槛的真实事项才允许输出，拿不准的一律丢弃！\n" +
     "必须同时满足的 4 道门槛：\n" +
-    "1. 【与我直接相关】：必须是发给「我」的私聊明确约定、群里针对「全员/@所有人/各位同学/大家」的正式通知、或「我」明确答应/计划要做的事。严格排除：群里别人在约他们自己、新闻/公众号/转发卡片里的资讯、游戏活动/开服/维护、直播/带货、外卖/快递/物流通知、优惠券/抽奖/营销广告。\n" +
-    "2. 【已敲定而非猜测】：必须是已经确定时间或明确要求提交/参加的事项。严格排除：纯疑问句（“明天开会吗？”“周末有空吗？”）、模糊意向/画饼（“改天吃饭”“有空再聊”“下周找时间看看”）、日常感慨/吐槽（“明天又要早起”“今晚熬夜”）、回忆过去的事情。\n" +
-    `3. 【严格时间校验】：每条消息括号中的 (YYYY-MM-DD 周X HH:mm) 是消息发送时间。推算“今天/明天/后天/本周五/下周一”必须以该消息发送日期为基准，再对照今天（${anchorDate}）。凡是早于今天（${anchorDate}）的已过期旧日程，除非后文明确延期到 ${anchorDate} 及之后，一律不要输出。\n` +
+    "1. 【与我或我的职责相关】：必须是发给「我」的私聊明确约定、群里针对「全员/@所有人/各位同学/大家」或点名「我」（含上方自定义姓名/身份/职称）的正式通知、「我」明确答应/计划要做的事、需要「我」决定是否报名的正式活动通知，或结合「我」的身份/职务需要由「我」转发组织或指派他人执行的事项。严格排除：群里毫无关系的他人在约他们自己、新闻/公众号/转发卡片里的资讯、游戏活动/开服/维护、直播/带货、外卖/快递/物流通知、优惠券/抽奖/营销广告。\n" +
+    "2. 【已敲定而非猜测】：必须是已经确定时间或明确要求提交/报名/参加/指派的事项。严格排除：纯疑问句（“明天开会吗？”“周末有空吗？”）、模糊意向/画饼（“改天吃饭”“有空再聊”“下周找时间看看”）、日常感慨/吐槽（“明天又要早起”“今晚熬夜”）、回忆过去的事情。\n" +
+    `3. 【严格时间校验】：每条消息括号中的 (YYYY-MM-DD 周X HH:mm) 是消息发送时间。推算“今天/明天/后天/本周五/下周一”必须以该消息发送日期为基准，再对照今天（${anchorDate}）。凡是早于今天（${anchorDate}）的已过期旧事项，除非后文明确延期到 ${anchorDate} 及之后，一律不要输出。\n` +
     "4. 【改期/取消、防重与排版对齐】：同一会话内若后文改期/换地点，只输出最终生效的 1 条；若后文取消则不要输出（或标 status=\"cancelled\"）。若提供了【用户已有日程与日志】，请参考已有条目的标题简洁度与摘要排版风格；相同事项且时间未改期请勿重复输出。\n" +
+    "核心分类规则（必须严格区分）：\n" +
+    "A. 【日程 category=\"schedule\" vs 待办 category=\"todo\"】：\n" +
+    "   - 日程（schedule）：当天**某一个具体时间段**需要做的事情，必须有明确开始时刻（如开会、答辩、上课、面试、活动、排练等；kind 通常为 fixed_event，allDay 为 false）。\n" +
+    "   - 待办（todo）：当天需要做的事情，不绑定具体执行时间段（如交作业、提交材料、填表、办事、截止 DDL、弹性待办、全天任务；kind 为 deadline 或 flexible_task；若无具体截止时刻则 startTime 填 null、allDay 填 true）。\n" +
+    "B. 【本人执行 involvement=\"self\" vs 需报名 involvement=\"signup\" vs 指派他人 involvement=\"delegate\"】：\n" +
+    "   - self（本人）：需要用户本人亲自参加的日程或亲自完成的待办。\n" +
+    "   - signup（需报名）：并非强制安排给用户本人，而是需要用户自行决定是否报名/可选参加的比赛、讲座、招募、志愿活动等。\n" +
+    "   - delegate（指派他人）：结合用户自定义身份/姓名/职称判断，并非用户亲自干，而是需要用户转发通知、组织安排或指派给他人（如班委、同学、下属、团队成员）去执行的事项，或用户自己明确指派给别人去做的事项；此时请在 assignee 中写明指派对象或面向群体。\n" +
     "典型误报反例（以下均必须输出 []）：\n" +
     `   - 10天前消息“明天下午3点开会” → 实际日期早已早于 ${anchorDate}，过期不输出。\n` +
     "   - “周四晚上有空一起吃个饭吗？” → 仅询问未敲定，不输出。\n" +
-    "   - 群里甲对乙说“@乙 你明天把钥匙带给我” → 与「我」无关，不输出。\n" +
+    "   - 群里甲对乙说“@乙 你明天把钥匙带给我”（且与我及我的职责无关） → 不输出。\n" +
     "   - “菜鸟驿站提醒您快递已到达”“游戏周四更新维护”“转发抽红包” → 物流/游戏/广告，不输出。\n" +
     "   - “我上周五答辩完了好累” → 过去完成时，不输出。\n" +
-    "输出要求：只输出严格合法的 JSON 数组（不要 Markdown 以外的解释）；没有完全符合 4 道门槛的日程时直接输出 []。置信度低于 0.75 的不要输出。\n" +
+    "输出要求：只输出严格合法的 JSON 数组（不要 Markdown 以外的解释）；没有完全符合 4 道门槛的事项时直接输出 []。置信度低于 0.75 的不要输出。\n" +
     "每项 JSON 字段：\n" +
-    "- title (string): 简洁明确的日程标题（不含问号和冗余客套词，与已有日程风格保持一致）\n" +
+    "- title (string): 简洁明确的标题（不含问号和冗余客套词，与已有日程风格保持一致）\n" +
     "- logSummary (string): 一句话摘要（包含地点、提交方式或关键要求，格式简洁规整）\n" +
     "- evidence (string): 从原消息中逐字摘录的 1 句核心依据（≤ 40 字，禁止脑补）\n" +
     "- date (string): 具体日期，严格格式 YYYY-MM-DD\n" +
     "- startTime (string|null): 24小时制开始/截止时刻 HH:mm，全天或未提及具体时刻填 null\n" +
-    "- durationMin (integer): 预计时长分钟数（默认 60，截止事项可填 30）\n" +
-    "- allDay (boolean): 是否全天事项\n" +
+    "- durationMin (integer): 预计时长分钟数（默认 60，截止事项/待办可填 30）\n" +
+    "- allDay (boolean): 是否全天事项（待办未指明具体时刻时填 true）\n" +
+    "- category (string): schedule（当天某具体时间段日程）| todo（当天待办/截止事项）\n" +
     "- kind (string): fixed_event（固定时间会议/考试/活动）| deadline（作业/材料/报名截止）| flexible_task（弹性待办）\n" +
+    "- involvement (string): self（本人执行）| signup（需报名/可选参加）| delegate（指派他人/转发组织）\n" +
+    "- assignee (string|null): 当 involvement 为 delegate 或 signup 时填写指派对象或面向群体（如“全班同学”“李四”），否则填 null\n" +
     "- status (string): confirmed | cancelled\n" +
     "- priority (integer): 1-5（考试/答辩/重要截止为 5，例会/提交为 4，一般事项为 3）\n" +
     "- confidence (number): 0-1 置信度（仅当证据确凿时给 ≥ 0.75）\n" +
@@ -520,7 +548,7 @@ export async function extractSchedulesWithLlm(
     ? new Date(Number(anchorMatch[1]), Number(anchorMatch[2]) - 1, Number(anchorMatch[3]))
     : now;
   const anchorWeekday = WEEKDAY_NAMES[anchorDateObj.getDay()] ?? live.weekday;
-  const systemPrompt = buildSystemPrompt(live, anchorDate, anchorWeekday);
+  const systemPrompt = buildSystemPrompt(live, anchorDate, anchorWeekday, config.userProfile);
   const calendarTable = buildCalendarAnchorTable(anchorDate);
 
   const maxBatchMessages = Math.max(5, config.maxBatchMessages ?? 10_000);
@@ -701,6 +729,16 @@ export async function extractSchedulesWithLlm(
       // 过滤掉早于今天的已过期历史日程，以及超过 90 天的异常幻觉日期
       if (dateKey < anchorDate || dateKey > maxFutureDateKey) continue;
       const resolvedAllDay = typeof row.allDay === "boolean" ? row.allDay : allDay;
+      const rawCategory =
+        row.category === "schedule" || row.category === "todo" ? (row.category as ScheduleCategory) : undefined;
+      const category = resolveScheduleCategory({
+        category: rawCategory,
+        kind,
+        allDay: resolvedAllDay,
+      });
+      const involvement = normalizeScheduleInvolvement(row.involvement);
+      const assignee =
+        typeof row.assignee === "string" && row.assignee.trim() ? row.assignee.trim().slice(0, 60) : undefined;
       const durationMin = Math.max(15, Math.min(480, Math.round(Number(row.durationMin ?? (kind === "deadline" ? 30 : 60)))));
       const priority = Math.max(1, Math.min(5, Math.round(Number(row.priority ?? 3))));
       const logSummary = String(row.logSummary || title).trim().slice(0, 120);
@@ -717,6 +755,9 @@ export async function extractSchedulesWithLlm(
         priority,
         source: origin.source,
         kind,
+        category,
+        involvement,
+        assignee,
         allDay: resolvedAllDay,
         deadlineAtMs: kind === "deadline" ? startAtMs : undefined,
       };

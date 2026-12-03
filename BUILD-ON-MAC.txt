@@ -1,19 +1,16 @@
-HemingMacArm d.420.4.219.15 — macOS 构建说明
+HemingMacArm d.422.4.219.15 — macOS 构建说明
 
 你没有 Mac 也能出包：用 GitHub Actions 的 macos-latest（Apple Silicon）runner。
 
 最快路径（推荐）
-  仓库已建好：https://github.com/Canmender/HemingMacArm
-  本轮已成功构建：https://github.com/Canmender/HemingMacArm/actions/runs/46833551388
-  1. 把本源码包解开后的目录推到自己的 GitHub 仓库（公开仓库免费分钟数更宽裕）。
-  2. 进入 Actions → mac-arm64 → Run workflow。
-  3. 三个 job 依次跑：typecheck/desktop 单测/build → Electron 桌面桥真机冒烟 →
-     cargo 编译 arm64 native（build.rs 同时编译 VisionOCR.swift）+ ad-hoc 签名打包。
-  4. 运行结束后在 Artifacts 下载 heming-macos-arm64，里面是 .dmg 与 .zip。
+  仓库：https://github.com/Canmender/HemingMacArm
+  进入 Actions → mac-arm64 → Run workflow。
+  三个 job 依次跑：typecheck/darwin 单测/build → Electron 桌面桥真机冒烟 →
+  cargo 编译 arm64 native（build.rs 同时编译 VisionOCR.swift）+ ad-hoc 签名打包。
+  运行结束后在 Artifacts 下载 heming-macos-arm64，里面是 .dmg 与 .zip。
 
   工作流文件：.github/workflows/mac-arm64.yml
-  已调整：移除当前基准工作区已知失败的 web(5)/server(1) 全量单测，避免阻断出包；
-  这两组失败与 macOS 适配无关，修好后应把步骤加回 verify job。
+  说明：macOS job 只跑 darwin 适配层测试；Windows 专用断言由 Windows 本地全量测试覆盖。
 
 兜底方案
   · 租云端 Mac：MacinCloud / Scaleway Mac mini / AWS EC2 Mac；
@@ -32,8 +29,7 @@ HemingMacArm d.420.4.219.15 — macOS 构建说明
   node scripts/mac/build-mac.mjs
 
 注意：ad-hoc 包没有公证，首次打开需右键 → 打开；分发给他人必须走 developer + 公证。
-注意：本仓锚定基准版本 d.420.4.219.15；当前 D:\Heming 为 d.418.4.202.15，
-确认版本方向之前不要执行 pnpm sync:baseline。
+注意：本仓已对齐基准版本 d.422.4.219.15。
 
-自检基线：typecheck 0 error；desktop 847 pass / 5 skip；infohub 241 pass；
-cargo check 通过；web 5 例与 server 1 个测试文件为基准工作区已知失败，非 macOS 回归。
+自检基线：typecheck 0 error；desktop 851 pass / 5 skip；web 6285 pass / 73 skip；
+server 22 个测试文件通过；infohub 241 pass；cargo check 通过。

@@ -15,12 +15,13 @@ import {
   ConventionCreateBodySchema, ConventionReviewBodySchema,
   CreateNodeBodySchema, ExternalSubmitBodySchema, FriendRequestCreateBodySchema,
   FriendReviewBodySchema, HandoffBodySchema, InviteFriendBodySchema,
-  MarginaliaInputSchema, PatchNodeBodySchema, PatchWireBodySchema, PIN_SLOTS, RadarHeartbeatBodySchema,
+  MarginaliaInputSchema, PatchNodeBodySchema, PatchWireBodySchema, PIN_SLOTS,
+  PutScheduleBusyBodySchema, RadarHeartbeatBodySchema,
   WireEndpointsSchema, WorkItemStatusSchema,
-  type ConventionStatus, type ExternalTokenScope, type WsServerEvent,
+  type ConventionStatus, type ExternalTokenScope, type TeamAvailabilitySnapshotDTO, type WsServerEvent,
 } from "@heming/shared";
 import {
-  detectRadarConflicts, findNewlyUnblocked, memberLoads, nudgeAllowed,
+  computeTeamAvailability, detectRadarConflicts, findNewlyUnblocked, memberLoads, mergeBusyIntervals, nudgeAllowed,
   nudgeRetryAfterSec, nextConventionStatus, overloadWarning, pinCompatible, wouldCreateCycle,
   RADAR_LEASE_TTL_MS,
 } from "./coordination.js";
@@ -48,6 +49,89 @@ export function createV2Router(opts: V2RouteOptions): Router {
   const router = Router();
   const nowMs = opts.nowMs ?? (() => Date.now());
   const webhooks = new Map<string, { url: string; secret: string; events: string[] }>();
+  // 团队时间协调：版本号 + 结果缓存 + 多人并发合并广播（100ms 窗口）
+  const availabilityVersion = new Map<string, number>();
+  const availabilityCache = new Map<string, { expiresAt: number; snapshot: TeamAvailabilitySnapshotDTO }>();
+  const availabilityTimers = new Map<string, NodeJS.Timeout>();
+
+  function formatDateKeyInOffset(ms: number, tzOffsetMin: number): string {
+    const shifted = new Date(ms - tzOffsetMin * 60_000);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${shifted.getUTCFullYear()}-${pad(shifted.getUTCMonth() + 1)}-${pad(shifted.getUTCDate())}`;
+  }
+
+  function invalidateTeamAvailability(teamId: string): number {
+    const nextVer = (availabilityVersion.get(teamId) ?? 0) + 1;
+    availabilityVersion.set(teamId, nextVer);
+    const prefix = `${teamId}:`;
+    for (const key of availabilityCache.keys()) {
+      if (key.startsWith(prefix)) availabilityCache.delete(key);
+    }
+    return nextVer;
+  }
+
+  function computeCachedAvailability(
+    teamId: string,
+    membersRoster: readonly MemberBrief[],
+    startDateKey: string,
+    days: number,
+    tzOffsetMin: number,
+    minFreeMin: number,
+  ): TeamAvailabilitySnapshotDTO {
+    const memberIds = membersRoster.map((m) => m.userId);
+    const ver = availabilityVersion.get(teamId) ?? 0;
+    const rosterKey = [...memberIds].sort().join(",");
+    const cacheKey = `${teamId}:${startDateKey}:${days}:${tzOffsetMin}:${minFreeMin}:${ver}:${rosterKey}`;
+    const now = nowMs();
+    const cached = availabilityCache.get(cacheKey);
+    if (cached && cached.expiresAt > now) return cached.snapshot;
+
+    const rawBusy = v2.getUsersBusySlots(memberIds);
+    const busyByUser = new Map<string, ReturnType<typeof mergeBusyIntervals>>();
+    for (const [uid, entry] of rawBusy) busyByUser.set(uid, entry.intervals);
+
+    const snapshot = computeTeamAvailability({
+      teamId,
+      memberIds,
+      members: membersRoster.map((m) => ({ userId: m.userId, displayName: m.displayName })),
+      busyByUser,
+      startDateKey,
+      days,
+      tzOffsetMin,
+      minFreeMin,
+      version: ver,
+      computedAt: new Date(now).toISOString(),
+    });
+    if (availabilityCache.size > 400) availabilityCache.clear();
+    availabilityCache.set(cacheKey, { expiresAt: now + 30_000, snapshot });
+    return snapshot;
+  }
+
+  function scheduleTeamAvailabilityBroadcast(teamId: string, actorUid: string, tzOffsetMin: number): void {
+    const ver = invalidateTeamAvailability(teamId);
+    const prevTimer = availabilityTimers.get(teamId);
+    if (prevTimer) clearTimeout(prevTimer);
+    const timer = setTimeout(() => {
+      availabilityTimers.delete(teamId);
+      const roster = store.getTeamMemberRoster(teamId, actorUid);
+      if (!roster || roster.length === 0) return;
+      const memberIds = roster.map((m) => m.userId);
+      const startDateKey = formatDateKeyInOffset(nowMs(), tzOffsetMin);
+      const snapshot = computeCachedAvailability(teamId, roster, startDateKey, 7, tzOffsetMin, 30);
+      publishBroadcast({
+        userIds: memberIds,
+        event: {
+          type: "team_availability_updated",
+          teamId,
+          version: ver,
+          computedAt: snapshot.computedAt,
+          snapshot,
+        } as unknown as WsServerEvent,
+      });
+    }, 100);
+    if (typeof timer.unref === "function") timer.unref();
+    availabilityTimers.set(teamId, timer);
+  }
 
   const authOnly = createAuthOnly(store);
 
@@ -70,9 +154,14 @@ export function createV2Router(opts: V2RouteOptions): Router {
     });
   }
 
-  function capture(c: Ctx, label: string): void {
+  const reqBoardId = (req: Request): string | undefined => {
+    const q = req.query.boardId;
+    return typeof q === "string" && q.trim() ? q.trim() : undefined;
+  };
+
+  function capture(c: Ctx, label: string, boardId?: string): void {
     try {
-      v2.saveBlueprintSnapshot(c.teamId, c.uid, label, v2.listNodes(c.teamId), v2.listWires(c.teamId));
+      v2.saveBlueprintSnapshot(c.teamId, c.uid, label, v2.listNodes(c.teamId, boardId), v2.listWires(c.teamId, boardId), boardId);
     } catch {
       /* 快照失败不能阻断真实改动 */
     }
@@ -273,7 +362,10 @@ export function createV2Router(opts: V2RouteOptions): Router {
       x: z.number().finite(),
       y: z.number().finite(),
       mode: z.enum(["browse", "drag", "wire"]),
+      boardId: z.string().max(80).optional(),
       nodeId: z.string().max(80).optional(),
+      nodeX: z.number().finite().optional(),
+      nodeY: z.number().finite().optional(),
     }).strict().safeParse(req.body);
     if (!parsed.success) return invalid(res, parsed.error);
     const c = ctx(req, res); if (!c) return;
@@ -283,43 +375,83 @@ export function createV2Router(opts: V2RouteOptions): Router {
     emit(c, {
       type: "presence_cursor",
       teamId: c.teamId,
+      ...(parsed.data.boardId ? { boardId: parsed.data.boardId } : {}),
       userId: c.uid,
       displayName,
       x: parsed.data.x,
       y: parsed.data.y,
       mode: parsed.data.mode,
       ...(parsed.data.nodeId ? { nodeId: parsed.data.nodeId } : {}),
+      ...(typeof parsed.data.nodeX === "number" && typeof parsed.data.nodeY === "number"
+        ? { nodeX: parsed.data.nodeX, nodeY: parsed.data.nodeY }
+        : {}),
       at: nowMs(),
     }, c.uid);
     res.json({ ok: true });
   }));
+
+  router.get("/api/teams/:id/boards", authOnly, wrap((req, res) => {
+    const c = ctx(req, res); if (!c) return;
+    res.json({ boards: v2.listTeamBoards(c.teamId) });
+  }));
+
+  router.post("/api/teams/:id/boards", authOnly, wrap((req, res) => {
+    const parsed = z.object({ name: z.string().trim().min(1).max(40) }).strict().safeParse(req.body);
+    if (!parsed.success) return invalid(res, parsed.error);
+    const c = ctx(req, res); if (!c) return;
+    const board = v2.createTeamBoard(c.teamId, parsed.data.name);
+    res.status(201).json({ board });
+    emit(c, { type: "blueprint_updated", teamId: c.teamId, boardId: board.id, actorId: c.uid, kind: "board", entityId: board.id }, c.uid);
+  }));
+
+  router.patch("/api/teams/:id/boards/:boardId", authOnly, wrap((req, res) => {
+    const parsed = z.object({ name: z.string().trim().min(1).max(40) }).strict().safeParse(req.body);
+    if (!parsed.success) return invalid(res, parsed.error);
+    const c = ctx(req, res); if (!c) return;
+    const board = v2.renameTeamBoard(c.teamId, ps(req, "boardId"), parsed.data.name);
+    if (!board) { res.status(404).json({ error: "not_found" }); return; }
+    res.json({ board });
+    emit(c, { type: "blueprint_updated", teamId: c.teamId, boardId: board.id, actorId: c.uid, kind: "board", entityId: board.id }, c.uid);
+  }));
+
+  router.delete("/api/teams/:id/boards/:boardId", authOnly, wrap((req, res) => {
+    const c = ctx(req, res); if (!c) return;
+    const ok = v2.deleteTeamBoard(c.teamId, ps(req, "boardId"));
+    if (!ok) { res.status(400).json({ error: "cannot_delete_board" }); return; }
+    res.json({ ok: true });
+    emit(c, { type: "blueprint_updated", teamId: c.teamId, boardId: ps(req, "boardId"), actorId: c.uid, kind: "board", entityId: ps(req, "boardId") }, c.uid);
+  }));
+
   router.get("/api/teams/:id/blueprint", authOnly, wrap((req, res) => {
     const c = ctx(req, res); if (!c) return;
-    const nodes = v2.listNodes(c.teamId);
+    const boardId = reqBoardId(req);
+    const nodes = v2.listNodes(c.teamId, boardId);
     const conflicts = detectRadarConflicts(v2.listLeases(c.teamId));
-    res.json({ nodes, wires: v2.listWires(c.teamId), conflicts, memberLoads: memberLoads(nodes, c.members) });
+    res.json({ nodes, wires: v2.listWires(c.teamId, boardId), conflicts, memberLoads: memberLoads(nodes, c.members) });
   }));
 
   router.get("/api/teams/:id/blueprint/snapshots", authOnly, wrap((req, res) => {
     const c = ctx(req, res); if (!c) return;
-    res.json({ snapshots: v2.listBlueprintSnapshots(c.teamId) });
+    res.json({ snapshots: v2.listBlueprintSnapshots(c.teamId, 30, reqBoardId(req)) });
   }));
 
   router.post("/api/teams/:id/blueprint/snapshots", authOnly, wrap((req, res) => {
     const parsed = z.object({ label: z.string().max(80).default("手动打点") }).strict().safeParse(req.body ?? {});
     if (!parsed.success) return invalid(res, parsed.error);
     const c = ctx(req, res); if (!c) return;
-    const snapshot = v2.saveBlueprintSnapshot(c.teamId, c.uid, parsed.data.label, v2.listNodes(c.teamId), v2.listWires(c.teamId));
+    const boardId = reqBoardId(req);
+    const snapshot = v2.saveBlueprintSnapshot(c.teamId, c.uid, parsed.data.label, v2.listNodes(c.teamId, boardId), v2.listWires(c.teamId, boardId), boardId);
     res.status(201).json({ snapshot });
   }));
 
   router.post("/api/teams/:id/blueprint/snapshots/:snapshotId/restore", authOnly, wrap((req, res) => {
     const c = ctx(req, res); if (!c) return;
-    capture(c, "恢复前");
-    const restored = v2.restoreBlueprintSnapshot(c.teamId, ps(req, "snapshotId"));
+    const boardId = reqBoardId(req);
+    capture(c, "恢复前", boardId);
+    const restored = v2.restoreBlueprintSnapshot(c.teamId, ps(req, "snapshotId"), boardId);
     if (!restored) { res.status(404).json({ error: "not_found" }); return; }
     res.json({ ok: true, snapshot: restored });
-    emit(c, { type: "blueprint_updated", teamId: c.teamId, actorId: c.uid, kind: "snapshot", entityId: restored.id }, c.uid);
+    emit(c, { type: "blueprint_updated", teamId: c.teamId, ...(boardId ? { boardId } : {}), actorId: c.uid, kind: "snapshot", entityId: restored.id }, c.uid);
   }));
 
   router.post("/api/teams/:id/blueprint/nodes", authOnly, wrap((req, res) => {
@@ -330,13 +462,14 @@ export function createV2Router(opts: V2RouteOptions): Router {
       res.status(403).json({ error: "只有团队管理者可以在团队画板创建待办卡" });
       return;
     }
-    capture(c, "建卡前");
+    const boardId = reqBoardId(req);
+    capture(c, "建卡前", boardId);
     const owner = parsed.data.ownerId ? c.members.find((m) => m.userId === parsed.data.ownerId) : undefined;
     const ownerName = parsed.data.ownerName ?? owner?.displayName ?? store.findUserById(c.uid)?.displayName ?? c.uid;
-    const node = v2.insertNode(c.teamId, parsed.data, ownerName);
-    const warning = overloadWarning(memberLoads(v2.listNodes(c.teamId), c.members));
+    const node = v2.insertNode(c.teamId, parsed.data, ownerName, boardId);
+    const warning = overloadWarning(memberLoads(v2.listNodes(c.teamId, boardId), c.members));
     res.status(201).json({ node, ...(warning ? { overloadWarning: warning } : {}) });
-    emit(c, { type: "blueprint_updated", teamId: c.teamId, actorId: c.uid, kind: "node", entityId: node.id });
+    emit(c, { type: "blueprint_updated", teamId: c.teamId, ...(boardId ? { boardId } : {}), actorId: c.uid, kind: "node", entityId: node.id });
   }));
 
   router.patch("/api/teams/:id/blueprint/nodes/:nodeId", authOnly, wrap((req, res) => {
@@ -347,32 +480,33 @@ export function createV2Router(opts: V2RouteOptions): Router {
       res.status(403).json({ error: "只有团队管理者可以在团队画板创建待办卡" });
       return;
     }
+    const boardId = reqBoardId(req);
     const keys = Object.keys(parsed.data);
     const posOnly = keys.length > 0 && keys.every((k) => k === "x" || k === "y");
-    const existing = v2.listNodes(c.teamId).find((n) => n.id === ps(req, "nodeId"));
-    if (!existing) { res.status(404).json({ error: "not_found" }); return; }
-    if (!posOnly) capture(c, "改卡前");
+    if (!posOnly) capture(c, "改卡前", boardId);
     const node = v2.patchNode(c.teamId, ps(req, "nodeId"), parsed.data);
     if (!node) { res.status(404).json({ error: "not_found" }); return; }
     res.json({ node });
-    emit(c, { type: "blueprint_updated", teamId: c.teamId, actorId: c.uid, kind: "node", entityId: node.id }, c.uid);
+    emit(c, { type: "blueprint_updated", teamId: c.teamId, ...(boardId ? { boardId } : {}), actorId: c.uid, kind: "node", entityId: node.id }, c.uid);
   }));
 
   router.delete("/api/teams/:id/blueprint/nodes/:nodeId", authOnly, wrap((req, res) => {
     const c = ctx(req, res); if (!c) return;
-    capture(c, "删卡前");
+    const boardId = reqBoardId(req);
+    capture(c, "删卡前", boardId);
     const result = v2.deleteNode(c.teamId, ps(req, "nodeId"));
     if (!result) { res.status(404).json({ error: "not_found" }); return; }
     res.json(result);
-    emit(c, { type: "blueprint_updated", teamId: c.teamId, actorId: c.uid, kind: "node", entityId: ps(req, "nodeId") }, c.uid);
+    emit(c, { type: "blueprint_updated", teamId: c.teamId, ...(boardId ? { boardId } : {}), actorId: c.uid, kind: "node", entityId: ps(req, "nodeId") }, c.uid);
   }));
 
   router.post("/api/teams/:id/blueprint/wires", authOnly, wrap((req, res) => {
     const parsed = WireEndpointsSchema.safeParse(req.body);
     if (!parsed.success) return invalid(res, parsed.error);
     const c = ctx(req, res); if (!c) return;
-    const nodes = v2.listNodes(c.teamId);
-    const wires = v2.listWires(c.teamId);
+    const boardId = reqBoardId(req);
+    const nodes = v2.listNodes(c.teamId, boardId);
+    const wires = v2.listWires(c.teamId, boardId);
     if (!nodes.some((n) => n.id === parsed.data.fromNode) || !nodes.some((n) => n.id === parsed.data.toNode)) {
       res.status(404).json({ error: "not_found" }); return;
     }
@@ -382,31 +516,33 @@ export function createV2Router(opts: V2RouteOptions): Router {
     if (wouldCreateCycle(wires, parsed.data.fromNode, parsed.data.toNode)) {
       res.status(409).json({ error: "dependency_cycle" }); return;
     }
-    capture(c, "连线前");
-    const wire = v2.insertWire(c.teamId, parsed.data);
+    capture(c, "连线前", boardId);
+    const wire = v2.insertWire(c.teamId, parsed.data, boardId);
     const conflicts = detectRadarConflicts(v2.listLeases(c.teamId));
     res.status(201).json({ wire, conflicts });
-    emit(c, { type: "blueprint_updated", teamId: c.teamId, actorId: c.uid, kind: "wire", entityId: wire.id }, c.uid);
+    emit(c, { type: "blueprint_updated", teamId: c.teamId, ...(boardId ? { boardId } : {}), actorId: c.uid, kind: "wire", entityId: wire.id }, c.uid);
   }));
 
   router.patch("/api/teams/:id/blueprint/wires/:wireId", authOnly, wrap((req, res) => {
     const parsed = PatchWireBodySchema.safeParse(req.body);
     if (!parsed.success) return invalid(res, parsed.error);
     const c = ctx(req, res); if (!c) return;
-    capture(c, "改线注前");
+    const boardId = reqBoardId(req);
+    capture(c, "改线注前", boardId);
     const wire = v2.patchWireMeta(c.teamId, ps(req, "wireId"), parsed.data.meta);
     if (!wire) { res.status(404).json({ error: "not_found" }); return; }
     res.json({ wire });
-    emit(c, { type: "blueprint_updated", teamId: c.teamId, actorId: c.uid, kind: "wire", entityId: wire.id }, c.uid);
+    emit(c, { type: "blueprint_updated", teamId: c.teamId, ...(boardId ? { boardId } : {}), actorId: c.uid, kind: "wire", entityId: wire.id }, c.uid);
   }));
   router.delete("/api/teams/:id/blueprint/wires/:wireId", authOnly, wrap((req, res) => {
     const c = ctx(req, res); if (!c) return;
-    capture(c, "断线前");
+    const boardId = reqBoardId(req);
+    capture(c, "断线前", boardId);
     const ok = v2.deleteWire(c.teamId, ps(req, "wireId"));
     if (!ok) { res.status(404).json({ error: "not_found" }); return; }
     const conflicts = detectRadarConflicts(v2.listLeases(c.teamId));
     res.json({ ok: true, conflicts });
-    emit(c, { type: "blueprint_updated", teamId: c.teamId, actorId: c.uid, kind: "wire", entityId: ps(req, "wireId") }, c.uid);
+    emit(c, { type: "blueprint_updated", teamId: c.teamId, ...(boardId ? { boardId } : {}), actorId: c.uid, kind: "wire", entityId: ps(req, "wireId") }, c.uid);
   }));
 
   router.post("/api/teams/:id/work-items/:nodeId/nudge", authOnly, wrap((req, res) => {
@@ -672,6 +808,57 @@ export function createV2Router(opts: V2RouteOptions): Router {
     const pat = patCtx(req);
     const item = v2.insertConvention(pat.teamId, pat.userId, parsed.data);
     res.status(201).json({ item: withVouchCount(item) });
+  }));
+
+  /* ─────────────── 团队时间协调（脱敏忙碌时段 → 云端全员空闲计算） ─────────────── */
+
+  router.put("/api/schedule/busy", authOnly, wrap((req, res) => {
+    const parsed = PutScheduleBusyBodySchema.safeParse(req.body);
+    if (!parsed.success) return invalid(res, parsed.error);
+    const uid = (req as Request & { userId: string }).userId;
+    const merged = mergeBusyIntervals(parsed.data.intervals);
+    const saved = v2.upsertUserBusySlots(uid, {
+      revision: parsed.data.revision,
+      tzOffsetMin: parsed.data.tzOffsetMin,
+      intervals: merged,
+    });
+    const teams = store.listWorkspaceTeams(uid);
+    if (saved.accepted) {
+      for (const team of teams) {
+        scheduleTeamAvailabilityBroadcast(team.id, uid, parsed.data.tzOffsetMin);
+      }
+    }
+    res.json({
+      ok: true,
+      accepted: saved.accepted,
+      revision: saved.revision,
+      updatedAt: saved.updatedAt,
+      affectedTeamIds: teams.map((t) => t.id),
+    });
+  }));
+
+  router.get("/api/teams/:id/availability", authOnly, wrap((req, res) => {
+    const c = ctx(req, res);
+    if (!c) return;
+    const tzRaw = Number(req.query.tzOffsetMin);
+    const tzOffsetMin = Number.isFinite(tzRaw) ? Math.max(-840, Math.min(840, Math.floor(tzRaw))) : -480;
+    const daysRaw = Number(req.query.days);
+    const days = Number.isFinite(daysRaw) ? Math.max(1, Math.min(14, Math.floor(daysRaw))) : 7;
+    const minFreeRaw = Number(req.query.minFreeMin);
+    const minFreeMin = Number.isFinite(minFreeRaw) ? Math.max(15, Math.min(240, Math.floor(minFreeRaw))) : 30;
+    const dateParam = typeof req.query.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(req.query.date)
+      ? req.query.date
+      : formatDateKeyInOffset(nowMs(), tzOffsetMin);
+
+    const snapshot = computeCachedAvailability(
+      c.teamId,
+      c.members,
+      dateParam,
+      days,
+      tzOffsetMin,
+      minFreeMin,
+    );
+    res.json(snapshot);
   }));
 
   router.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {

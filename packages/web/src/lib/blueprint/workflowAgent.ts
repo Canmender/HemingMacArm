@@ -11,12 +11,19 @@ import { statusLabel } from "./derive.js";
 import { framesFromNodes } from "./frames.js";
 import { createStickyNoteItem, isStickyCard, isStickyColor, parseStickyNotes, serializeStickyNotes } from "./stickyNotes.js";
 import { CARD_COLORS, isCardColor } from "./cardColors.js";
-import { encodeScheduleMeta, type ScheduleKind } from "./scheduleEngine.js";
+import {
+  encodeScheduleMeta,
+  normalizeScheduleInvolvement,
+  resolveScheduleCategory,
+  type ScheduleCategory,
+  type ScheduleKind,
+} from "./scheduleEngine.js";
 import { buildCalendarAnchorTable, formatLocalDateTime } from "./llmScheduleExtractor.js";
 import { personalBoardSnapshotStorageKey } from "./personalBoards.js";
 import { useBlueprintStore, type WireEdgeSide } from "../../store/blueprint.js";
 import { useLlmStore, type LlmProfile } from "../../store/llm.js";
 import { formatClock, toLocalDateKey, useScheduleStore, type TimelineEvent } from "../../store/schedule.js";
+import { formatUserAiProfilePrompt, useUserProfileStore } from "../../store/userProfile.js";
 import { registerTurnUndo, type CapsuleMessage, type CapsuleReceiptItem } from "../../store/agentCapsule.js";
 
 export const CAPSULE_MODEL_AGENT_ID = "heming.capsule";
@@ -1099,7 +1106,14 @@ async function executeToolCall(
           : kind === "deadline"
             ? 30
             : 60;
-      onStep?.(`正在创建日程「${title}」…`);
+      const rawCat =
+        item.category === "schedule" || item.category === "todo"
+          ? (item.category as ScheduleCategory)
+          : undefined;
+      const category = resolveScheduleCategory({ category: rawCat, kind, allDay: item.allDay === true });
+      const involvement = normalizeScheduleInvolvement(item.involvement);
+      const assignee = typeof item.assignee === "string" && item.assignee.trim() ? item.assignee.trim() : undefined;
+      onStep?.(`正在创建${category === "todo" ? "待办" : "日程"}「${title}」…`);
       let ev = scheduleStore.addManualEvent({
         title,
         summary: typeof item.summary === "string" ? item.summary.trim() : "",
@@ -1107,6 +1121,10 @@ async function executeToolCall(
         startTime,
         durationMin,
         kind,
+        category,
+        involvement,
+        assignee,
+        allDay: item.allDay === true ? true : undefined,
         scope: "personal",
       });
       if (item.allDay === true || (typeof item.priority === "number" && Number.isFinite(item.priority))) {
@@ -1179,6 +1197,9 @@ async function executeToolCall(
         ...(typeof item.startTime === "string" ? { startTime: item.startTime } : {}),
         ...(typeof item.durationMin === "number" ? { durationMin: item.durationMin } : {}),
         ...(typeof item.kind === "string" ? { kind: normalizeScheduleKind(item.kind) } : {}),
+        ...(item.category === "schedule" || item.category === "todo" ? { category: item.category } : {}),
+        ...(typeof item.involvement === "string" ? { involvement: normalizeScheduleInvolvement(item.involvement) } : {}),
+        ...(typeof item.assignee === "string" ? { assignee: item.assignee } : {}),
         ...(typeof item.done === "boolean" ? { done: item.done } : {}),
         ...(item.accept === true ? { status: "confirmed" as const } : {}),
         ...(typeof item.allDay === "boolean" ? { allDay: item.allDay } : {}),
@@ -1487,11 +1508,14 @@ export async function runBlueprintAgent(
   const visibleSchedules = [...pendingLogs, ...upcomingConfirmed, ...recentPast].slice(0, 50);
   const scheduleLines = visibleSchedules.map((ev) => {
     const dKey = toLocalDateKey(ev.startAtMs);
+    const cat = resolveScheduleCategory(ev) === "todo" ? "待办" : "日程";
+    const inv = normalizeScheduleInvolvement(ev.involvement);
+    const invLabel = inv === "signup" ? "需报名" : inv === "delegate" ? `指派:${ev.assignee || "他人"}` : "本人";
     const tStr = ev.allDay ? "全天" : formatClock(ev.startAtMs);
     const st = ev.status === "pending" ? "待确认" : ev.done ? "已完成" : "已确认";
     const linked = ev.linkedNodeId ? ` 关联卡:${codeById.get(ev.linkedNodeId) ?? ev.linkedNodeId}` : "";
     const sum = ev.summary ? ` 摘要:${ev.summary.slice(0, 60)}` : "";
-    return `- [${ev.id}] ${dKey} ${tStr} (${ev.kind} · ${st})「${ev.title}」${linked}${sum}`;
+    return `- [${ev.id}] ${dKey} ${tStr} (${cat} · ${invLabel} · ${ev.kind} · ${st})「${ev.title}」${linked}${sum}`;
   });
 
   const selectedList = options.selectedNodes ?? [];
@@ -1503,9 +1527,11 @@ export async function runBlueprintAgent(
     ? state.members.map((m) => m.displayName).join("、")
     : "无";
 
+  const userProfileSection = formatUserAiProfilePrompt(useUserProfileStore.getState().profile);
   const systemPrompt = [
     `【当前时间】今天是 ${live.dateStr}（${live.weekday}），现在 ${live.timeStr.slice(0, 5)}。`,
     `【未来14天日历对照】${calendarTable}`,
+    ...(userProfileSection ? ["", userProfileSection] : []),
     "",
     "你是「和鸣」全能工作流智能体，拥有直接操控以下三大模块的工具能力：",
     "1. **日程与日志**：新建日程/日志（create_schedules）、修改/改期/完成/一键确认待确认日志（update_schedules）、删除或驳回日志（delete_schedules）、将日程一键转到画桌卡片（schedule_to_card）、切换并打开日程日期面板（open_schedule_date）。",

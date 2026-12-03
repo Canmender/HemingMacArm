@@ -40,6 +40,10 @@ export interface TeamKnowledgeState {
   search: (teamId: string, q: string) => Promise<void>;
   /** 打开一篇文档（拉正文）。 */
   openDoc: (teamId: string, docId: string) => Promise<void>;
+  /** 本地写入/更新文档后立即更新列表与当前正文。 */
+  upsertLocalDoc: (doc: TeamKnowledgeDoc) => void;
+  /** 本地删除文档后立即从列表与当前正文移除。 */
+  removeLocalDoc: (docId: string) => void;
   /** 清空（切回个人库时调用，避免团队内容残留在内存）。 */
   reset: () => void;
 }
@@ -100,6 +104,21 @@ export const useTeamKnowledgeStore = create<TeamKnowledgeState>((set) => ({
       if (mine !== seq) return;
       set({ error: "文档没打开，稍后重试。", loading: false });
     }
+  },
+  upsertLocalDoc: (doc) => {
+    set((state) => {
+      const exists = state.docs.some((item) => item.id === doc.id);
+      const nextDocs = exists
+        ? state.docs.map((item) => (item.id === doc.id ? doc : item))
+        : [doc, ...state.docs];
+      return { docs: nextDocs, activeDoc: doc };
+    });
+  },
+  removeLocalDoc: (docId) => {
+    set((state) => ({
+      docs: state.docs.filter((item) => item.id !== docId),
+      activeDoc: state.activeDoc?.id === docId ? null : state.activeDoc,
+    }));
   },
   reset: () => {
     seq++;

@@ -25,6 +25,7 @@ function makeEnv(overrides = {}) {
     contentProtection: [],
     snapshots: [],
     toMain: [],
+    focusMain: [],
     intervals: [],
     cleared: [],
   };
@@ -89,6 +90,7 @@ function makeEnv(overrides = {}) {
       calls.toMain.push({ channel, payload });
       return true;
     },
+    focusMainWindow: (action) => calls.focusMain.push(action),
     getDisplays: () => displays,
     getCursorPoint: () => state.cursor,
     setInterval: (fn, ms) => {
@@ -369,4 +371,17 @@ test("syncSnapshot：畸形快照返回 false 且不建窗", async () => {
   assert.equal(bridge.syncSnapshot("nope"), false);
   assert.equal(calls.created, 0);
   assert.equal(bridge.getState().snapshot, null);
+});
+
+test("receiveAction：nav:* 导航动作触发 focusMainWindow 恢复并聚焦主工作台", async () => {
+  const env = makeEnv({ mainMinimized: true });
+  env.bridge.syncSnapshot(compactSnapshot());
+  await flush();
+  env.bridge.setInteractive(true);
+
+  assert.equal(env.bridge.receiveAction({ type: "nav:open-blueprint" }), true);
+  assert.equal(env.calls.toMain.at(-1).payload.type, "nav:open-blueprint");
+  assert.equal(env.calls.focusMain.length, 1);
+  assert.equal(env.calls.focusMain[0].type, "nav:open-blueprint");
+  assert.equal(env.calls.ignore.at(-1), true);
 });

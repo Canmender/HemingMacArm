@@ -1796,7 +1796,7 @@ export const BlueprintNodeCard = memo(function BlueprintNodeCard({
                 setAddingTimeCard(true);
               }}
             >
-              ⏱
+              时
             </button>
           ) : null}
           <button
